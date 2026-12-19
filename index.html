@@ -816,7 +816,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
   const itemColor = (it, cat) => (ITEM[it] || {}).color || catColor(cat);
   const weekOf = (d) => addDays(d, -((toDate(d).getUTCDay() + 6) % 7));
   let LIVE_EX = [];
-  const allEx = () => (EX.entries || []).concat(LIVE_EX);
+  const allEx = () => (EX.entries || []).concat(LIVE_EX, EXP_LIVE2);
   const expWeek = (w) => allEx().filter((e) => e && e.date && weekOf(e.date) === w).map((e) => Object.assign({}, e, { cat: (ITEM[e.item] || {}).cat || e.category || 'Other', amount: Number(e.amount) || 0 }));
   const costsOf = (w) => { const r = rosterFor(w), wages = wagesOf(r), ex = expWeek(w), other = sum(ex, (e) => e.amount); return { r, wages, ex, other, total: wages + other }; };
   const firstCostWeek = () => [RO.length ? RO[0].from : null].concat(allEx().map((e) => e && e.date && weekOf(e.date))).filter(Boolean).sort()[0];
@@ -931,8 +931,63 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
   };
   const ITEMS_SORT_LABELS = [['total', 'Most spent'], ['recent', 'Recently bought'], ['oldest', 'Least recent'], ['category', 'Category'], ['cost', 'Cost per buy'], ['az', 'A–Z']];
 
+  let itemsSynced = false;
+  function buildAddItemCard() {
+    const c = card('Add an item', 'Add a cost that didn’t come from a scanned receipt — a bill, a manual purchase, anything.');
+    const syncP = el('p', 'note', GH.token ? 'Synced with GitHub.' : 'Not connected — saved on this device only (connect on the Till tab to share this).');
+    c.appendChild(syncP);
+
+    const row1 = el('div', 'bar');
+    const dateInp = document.createElement('input'); dateInp.type = 'date'; dateInp.value = todayIso;
+    const itemInp = document.createElement('input'); itemInp.type = 'text'; itemInp.placeholder = 'Item name'; itemInp.style.minWidth = '160px';
+    const qtyInp = document.createElement('input'); qtyInp.type = 'text'; qtyInp.placeholder = 'e.g. 2 x 1kg (Supplier)'; qtyInp.style.minWidth = '180px';
+    row1.append(fieldLabel(dateInp, 'Date'), dateInp, fieldLabel(itemInp, 'Item'), itemInp, fieldLabel(qtyInp, 'Qty'), qtyInp);
+    c.appendChild(row1);
+
+    const row2 = el('div', 'bar');
+    const catSel = document.createElement('select');
+    Object.keys(EXC).forEach((cat) => catSel.appendChild(new Option(cat, cat)));
+    catSel.appendChild(new Option('New category…', '__new__'));
+    const newCatInp = document.createElement('input'); newCatInp.type = 'text'; newCatInp.placeholder = 'Category name'; newCatInp.hidden = true; newCatInp.style.width = '11em';
+    catSel.addEventListener('change', () => { newCatInp.hidden = catSel.value !== '__new__'; if (!newCatInp.hidden) newCatInp.focus(); });
+    const amtInp = document.createElement('input'); amtInp.type = 'number'; amtInp.step = '0.01'; amtInp.min = '0'; amtInp.placeholder = '0.00'; amtInp.style.width = '8em';
+    const supInp = document.createElement('input'); supInp.type = 'text'; supInp.placeholder = 'Supplier (optional)'; supInp.style.minWidth = '140px';
+    row2.append(fieldLabel(catSel, 'Category'), catSel, newCatInp, fieldLabel(amtInp, 'Amount'), amtInp, fieldLabel(supInp, 'Supplier'), supInp);
+    c.appendChild(row2);
+
+    const row3 = el('div', 'bar');
+    const saveBtn = el('button', 'chip', 'Add item');
+    row3.appendChild(saveBtn);
+    c.appendChild(row3);
+
+    const statusEl = el('p', 'note'); c.appendChild(statusEl);
+
+    saveBtn.addEventListener('click', async () => {
+      const item = itemInp.value.trim();
+      const amount = Math.round(Number(amtInp.value) * 100) / 100;
+      const category = (catSel.value === '__new__' ? newCatInp.value : catSel.value).trim() || 'Uncategorized';
+      if (!item) { statusEl.textContent = 'Enter an item name.'; return; }
+      if (!amount || amount <= 0) { statusEl.textContent = 'Enter an amount.'; return; }
+      const entry = { id: tillId(), date: dateInp.value || todayIso, item, qty: qtyInp.value.trim(), category, amount, supplier: supInp.value.trim() };
+      saveBtn.disabled = true;
+      statusEl.textContent = GH.token ? 'Saving to GitHub…' : 'Saving…';
+      const result = await expMutate((data) => data.entries.push(entry), 'Add item: ' + item + ' — ' + money2(amount));
+      saveBtn.disabled = false;
+      if (result.ok) {
+        statusEl.textContent = 'Added — ' + item + ' (' + money2(amount) + ')' + (GH.token ? ' · shared on GitHub.' : '.');
+        renderItems();
+      } else {
+        statusEl.textContent = (result.error && (result.error.status === 401 || result.error.status === 403)) ? 'GitHub token not accepted — reconnect on the Till tab.' : 'Could not save — check your connection and try again.';
+      }
+    });
+
+    return c;
+  }
+
   function renderItems() {
     const body = $('#itemsBody'); body.replaceChildren();
+    body.appendChild(buildAddItemCard());
+    if (!itemsSynced && GH.token) { itemsSynced = true; expRefresh().then(() => { if (state.tab === 'items') renderItems(); }); }
     const groups = new Map();
     allEx().forEach((e) => {
       if (!e || !e.item || !e.date) return;
@@ -940,7 +995,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
       g.entries.push({ date: e.date, amount: Number(e.amount) || 0, qty: e.qty || '' });
       groups.set(e.item, g);
     });
-    if (!groups.size) { body.appendChild(el('div', 'empty', 'Nothing scanned yet. Use "Scan receipt or card summary" on the Costs tab to start building this up.')); return; }
+    if (!groups.size) { body.appendChild(el('div', 'empty', 'Nothing added yet. Add an item above, or use "Scan receipt or card summary" on the Costs tab.')); return; }
     const items = [...groups.values()].map((g) => {
       const entries = g.entries.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
       const n = entries.length, total = sum(entries, (e) => e.amount);
@@ -1247,6 +1302,59 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
       if (putRes.status === 409 && attempt === 0) continue;
       const e = new Error('GitHub said ' + putRes.status); e.status = putRes.status; throw e;
     }
+  }
+
+  // ---------- Manually added items/costs: shared the same way as the till, over the same connection ----------
+  const EXP_PATH = 'expenses-live.json';
+  function loadExpLive() {
+    try { const t = JSON.parse(localStorage.getItem('mgf-exp-live') || '{}'); return Array.isArray(t.entries) ? t.entries : []; }
+    catch (e) { return []; }
+  }
+  let EXP_LIVE2 = loadExpLive();
+  const saveExpLive = () => { try { localStorage.setItem('mgf-exp-live', JSON.stringify({ entries: EXP_LIVE2 })); } catch (e) {} };
+  const expUrl = () => 'https://api.github.com/repos/' + GH_OWNER + '/' + GH_REPO + '/contents/' + EXP_PATH;
+  async function expGetFile() {
+    const res = await fetch(expUrl() + '?ref=' + GH_BRANCH + '&t=' + Date.now(), { headers: ghHeaders(), cache: 'no-store' });
+    if (res.status === 404) return { data: { entries: [] }, sha: null };
+    if (!res.ok) { const e = new Error('GitHub said ' + res.status); e.status = res.status; throw e; }
+    const j = await res.json();
+    let data; try { data = JSON.parse(b64ToUtf8(j.content)); } catch (e) { data = { entries: [] }; }
+    return { data: { entries: Array.isArray(data.entries) ? data.entries : [] }, sha: j.sha };
+  }
+  async function expPutFile(data, sha, message) {
+    const body = { message: message || 'Add item', content: utf8ToB64(JSON.stringify(data, null, 2)), branch: GH_BRANCH };
+    if (sha) body.sha = sha;
+    const res = await fetch(expUrl(), { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()), body: JSON.stringify(body) });
+    if (!res.ok) { const e = new Error(res.status === 409 ? 'conflict' : 'GitHub said ' + res.status); e.status = res.status; throw e; }
+    const j = await res.json();
+    return j.content.sha;
+  }
+  async function expMutate(mutateFn, message) {
+    if (!GH.token) {
+      const data = { entries: EXP_LIVE2.slice() };
+      mutateFn(data);
+      EXP_LIVE2 = data.entries;
+      saveExpLive();
+      return { ok: true };
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { data, sha } = await expGetFile();
+        mutateFn(data);
+        await expPutFile(data, sha, message);
+        EXP_LIVE2 = data.entries;
+        saveExpLive();
+        return { ok: true };
+      } catch (e) {
+        if (e.status === 409 && attempt === 0) continue;
+        return { ok: false, error: e };
+      }
+    }
+    return { ok: false };
+  }
+  async function expRefresh() {
+    if (!GH.token) return;
+    try { const { data } = await expGetFile(); EXP_LIVE2 = data.entries; saveExpLive(); } catch (e) {}
   }
 
   const nowHHMM = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
