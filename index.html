@@ -1259,14 +1259,17 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
   const saveTill = () => { try { localStorage.setItem('mgf-till', JSON.stringify(TILL)); } catch (e) {} };
   const fieldLabel = (input, text) => { const id = 'f' + Math.random().toString(36).slice(2, 8); input.id = id; const l = el('label', null, text); l.htmlFor = id; return l; };
 
+  const TILL_PEOPLE = ['Sajed', 'Safia', 'Shifa', 'Sumaiya'];
+
   function buildTillSyncCard() {
-    const c = card('Shared till', 'Connect once per device to sync.');
+    const c = card('Shared till');
     const statusP = el('p', 'note'); statusP.id = 'tillSyncStatus'; c.appendChild(statusP);
     const body = el('div'); body.id = 'tillSyncBody'; body.style.display = 'flex'; body.style.flexDirection = 'column'; body.style.gap = '10px'; c.appendChild(body);
     return c;
   }
 
   let showTokenSetup = false;
+  let showManage = false;
 
   function renderTillSync() {
     const statusP = $('#tillSyncStatus'); const body = $('#tillSyncBody');
@@ -1274,55 +1277,61 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     body.replaceChildren();
 
     if (GH.token) {
-      statusP.textContent = GH.syncing ? 'Syncing with GitHub…' : (GH.synced ? 'Shared on GitHub — this device is connected.' : 'Connected, but the last sync failed — check your connection and try again.');
+      statusP.textContent = GH.syncing ? 'Syncing…' : (GH.synced ? 'Connected.' : 'Last sync failed — check your connection.');
 
-      const row = el('div', 'bar');
-      const refreshBtn = el('button', 'chip', 'Check for updates');
-      refreshBtn.addEventListener('click', () => ghRefresh());
-      const disconnectBtn = el('button', 'chip', 'Disconnect this device');
-      disconnectBtn.addEventListener('click', () => {
-        GH.token = ''; GH.sha = null; GH.synced = false;
-        try { localStorage.removeItem('mgf-gh-token'); } catch (e) {}
-        renderTillSync();
-      });
-      row.append(refreshBtn, disconnectBtn);
-      body.appendChild(row);
+      const manageBtn = el('button', 'chip', showManage ? 'Hide' : 'Manage');
+      manageBtn.addEventListener('click', () => { showManage = !showManage; renderTillSync(); });
+      body.appendChild(manageBtn);
 
-      const mgmtP = el('p', 'note', authEntries.length ? ('PINs set for: ' + authEntries.map((u) => u.name).join(', ') + '.') : 'No one has a PIN yet — set one below.');
-      body.appendChild(mgmtP);
-
-      const pinRow = el('div', 'bar');
-      const nameSel = document.createElement('select');
-      STAFF.forEach((n) => nameSel.appendChild(new Option(n, n)));
-      const pin1 = document.createElement('input'); pin1.type = 'tel'; pin1.inputMode = 'numeric'; pin1.placeholder = 'New PIN'; pin1.style.width = '7em';
-      const pin2 = document.createElement('input'); pin2.type = 'tel'; pin2.inputMode = 'numeric'; pin2.placeholder = 'Confirm PIN'; pin2.style.width = '8em';
-      const setPinBtn = el('button', 'chip', 'Set PIN');
-      pinRow.append(fieldLabel(nameSel, 'Person'), nameSel, pin1, pin2, setPinBtn);
-      body.appendChild(pinRow);
-      const pinMsg = el('p', 'note'); body.appendChild(pinMsg);
-
-      setPinBtn.addEventListener('click', async () => {
-        const name = nameSel.value;
-        if (pin1.value.length < 4) { pinMsg.textContent = 'Use at least 4 digits.'; return; }
-        if (pin1.value !== pin2.value) { pinMsg.textContent = "PINs don't match."; return; }
-        setPinBtn.disabled = true; pinMsg.textContent = 'Saving…';
-        try {
-          await saveAuthEntry(name, pin1.value);
+      if (showManage) {
+        const row = el('div', 'bar');
+        const refreshBtn = el('button', 'chip', 'Check for updates');
+        refreshBtn.addEventListener('click', () => ghRefresh());
+        const disconnectBtn = el('button', 'chip', 'Disconnect this device');
+        disconnectBtn.addEventListener('click', () => {
+          GH.token = ''; GH.sha = null; GH.synced = false;
+          try { localStorage.removeItem('mgf-gh-token'); } catch (e) {}
           renderTillSync();
-        } catch (e) {
-          pinMsg.textContent = 'Could not save — try again.';
-          setPinBtn.disabled = false;
-        }
-      });
+        });
+        row.append(refreshBtn, disconnectBtn);
+        body.appendChild(row);
+
+        const mgmtP = el('p', 'note', authEntries.length ? ('Codes set for: ' + authEntries.map((u) => u.name).join(', ') + '.') : 'No one has a code yet — set one below.');
+        body.appendChild(mgmtP);
+
+        const pinRow = el('div', 'bar');
+        const nameSel = document.createElement('select');
+        TILL_PEOPLE.forEach((n) => nameSel.appendChild(new Option(n, n)));
+        const pin1 = document.createElement('input'); pin1.type = 'tel'; pin1.inputMode = 'numeric'; pin1.placeholder = 'New code'; pin1.style.width = '7em';
+        const pin2 = document.createElement('input'); pin2.type = 'tel'; pin2.inputMode = 'numeric'; pin2.placeholder = 'Confirm code'; pin2.style.width = '8em';
+        const setPinBtn = el('button', 'chip', 'Set code');
+        pinRow.append(fieldLabel(nameSel, 'Person'), nameSel, pin1, pin2, setPinBtn);
+        body.appendChild(pinRow);
+        const pinMsg = el('p', 'note'); body.appendChild(pinMsg);
+
+        setPinBtn.addEventListener('click', async () => {
+          const name = nameSel.value;
+          if (pin1.value.length < 4) { pinMsg.textContent = 'Use at least 4 digits.'; return; }
+          if (pin1.value !== pin2.value) { pinMsg.textContent = "Codes don't match."; return; }
+          setPinBtn.disabled = true; pinMsg.textContent = 'Saving…';
+          try {
+            await saveAuthEntry(name, pin1.value);
+            renderTillSync();
+          } catch (e) {
+            pinMsg.textContent = 'Could not save — try again.';
+            setPinBtn.disabled = false;
+          }
+        });
+      }
     } else {
-      statusP.textContent = 'Not connected — entries are only saved on this device.';
+      statusP.textContent = '';
 
       if (authEntries.length && !showTokenSetup) {
         const row = el('div', 'bar');
         const nameSel = document.createElement('select');
         nameSel.appendChild(new Option('Who are you?', ''));
         authEntries.forEach((u) => nameSel.appendChild(new Option(u.name, u.name)));
-        const pinInp = document.createElement('input'); pinInp.type = 'tel'; pinInp.inputMode = 'numeric'; pinInp.placeholder = 'PIN'; pinInp.style.width = '7em';
+        const pinInp = document.createElement('input'); pinInp.type = 'tel'; pinInp.inputMode = 'numeric'; pinInp.placeholder = 'Your code'; pinInp.style.width = '7em';
         const unlockBtn = el('button', 'chip', 'Unlock');
         row.append(nameSel, pinInp, unlockBtn);
         body.appendChild(row);
@@ -1331,7 +1340,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
         unlockBtn.addEventListener('click', async () => {
           const entry = authEntries.find((u) => u.name === nameSel.value);
           if (!entry) { msg.textContent = 'Choose your name.'; return; }
-          if (!pinInp.value) { msg.textContent = 'Enter your PIN.'; return; }
+          if (!pinInp.value) { msg.textContent = 'Enter your code.'; return; }
           unlockBtn.disabled = true; msg.textContent = 'Checking…';
           try {
             const token = await decryptTokenWithPin(entry, pinInp.value);
@@ -1342,7 +1351,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
             refreshTillViews();
             ghRefresh();
           } catch (e) {
-            msg.textContent = 'Wrong PIN — try again.';
+            msg.textContent = 'Wrong code — try again.';
             unlockBtn.disabled = false;
           }
         });
@@ -1359,7 +1368,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
         const msg = el('p', 'note'); body.appendChild(msg);
 
         if (authEntries.length) {
-          const backBtn = el('button', 'chip', 'Use a PIN instead');
+          const backBtn = el('button', 'chip', 'Use a code instead');
           backBtn.addEventListener('click', () => { showTokenSetup = false; renderTillSync(); });
           body.appendChild(backBtn);
         }
@@ -1403,13 +1412,20 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     c.appendChild(row1);
 
     const row2 = el('div', 'bar');
-    const personSel = document.createElement('select');
-    personSel.appendChild(new Option('Choose who…', ''));
-    STAFF.forEach((n) => personSel.appendChild(new Option(n, n)));
-    personSel.appendChild(new Option('Someone else…', '__other__'));
-    const otherInp = document.createElement('input'); otherInp.type = 'text'; otherInp.placeholder = 'Name'; otherInp.hidden = true; otherInp.style.width = '10em';
-    personSel.addEventListener('change', () => { otherInp.hidden = personSel.value !== '__other__'; if (!otherInp.hidden) otherInp.focus(); });
-    row2.append(fieldLabel(personSel, 'Signed by'), personSel, otherInp);
+    row2.appendChild(el('label', null, 'Signed by'));
+    let selectedPerson = '';
+    const nameBtns = TILL_PEOPLE.map((n) => {
+      const b = el('button', 'chip', n);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', 'false');
+      b.addEventListener('click', () => {
+        selectedPerson = n;
+        nameBtns.forEach((btn) => btn.setAttribute('aria-pressed', 'false'));
+        b.setAttribute('aria-pressed', 'true');
+      });
+      return b;
+    });
+    nameBtns.forEach((b) => row2.appendChild(b));
     c.appendChild(row2);
 
     const row3 = el('div', 'bar');
@@ -1422,9 +1438,9 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     const statusEl = el('p', 'note'); c.appendChild(statusEl);
 
     saveBtn.addEventListener('click', async () => {
-      const person = (personSel.value === '__other__' ? otherInp.value : personSel.value).trim();
+      const person = selectedPerson;
       const amount = Math.round(Number(amtInp.value) * 100) / 100;
-      if (!person) { statusEl.textContent = 'Choose or type who is signing this off.'; return; }
+      if (!person) { statusEl.textContent = 'Tap who is signing this off.'; return; }
       if (!amount || amount <= 0) { statusEl.textContent = 'Enter an amount.'; return; }
       const entry = { id: tillId(), date: dateInp.value || todayIso, time: timeInp.value || nowHHMM(), person, amount, note: noteInp.value.trim() };
       saveBtn.disabled = true;
@@ -1435,7 +1451,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
       if (result.ok) {
         statusEl.textContent = 'Saved — ' + money2(amount) + ' signed by ' + person + ' at ' + entry.time + (GH.token ? ' · shared on GitHub.' : '.');
         amtInp.value = ''; noteInp.value = ''; timeInp.value = nowHHMM(); dateInp.value = todayIso;
-        personSel.value = ''; otherInp.hidden = true; otherInp.value = '';
+        selectedPerson = ''; nameBtns.forEach((btn) => btn.setAttribute('aria-pressed', 'false'));
       } else {
         statusEl.textContent = (result.error && (result.error.status === 401 || result.error.status === 403)) ? 'GitHub token not accepted — reconnect below.' : 'Could not save — check your connection and try again.';
       }
