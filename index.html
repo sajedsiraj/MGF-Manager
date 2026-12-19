@@ -109,7 +109,10 @@ tr.total td { font-weight: 700; border-top: 2px solid var(--line); }
 .pill { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .pill b { font-family: var(--display); font-weight: 800; font-size: 17px; color: var(--ink); }
 .pill b.up { color: var(--up); } .pill b.down { color: var(--down); }
-input[type="date"] { font: 600 14px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+input[type="date"], input[type="time"], input[type="text"], input[type="number"] { font: 600 14px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; min-width: 0; }
+.bar label[for] { display: inline-flex; align-items: center; }
+.tillBadge { display: inline-block; font-family: var(--display); font-weight: 800; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; padding: 3px 8px; border-radius: 5px; background: var(--chip); }
+.tillBadge.in { color: var(--gold); } .tillBadge.out { color: var(--down); }
 .empty { color: var(--muted); font-size: 14px; padding: 30px 0; text-align: center; }
 footer { background: var(--maroon); color: #f3c9a0; }
 footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; font-family: var(--display); font-weight: 800; font-size: 10.5px; letter-spacing: .22em; text-transform: uppercase; }
@@ -140,6 +143,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     <a href="#nextorder" data-tab="nextorder">Deliveries</a>
     <a href="#roster" data-tab="roster">Costs</a>
     <a href="#items" data-tab="items">Items</a>
+    <a href="#till" data-tab="till">Till</a>
   </div>
 </nav>
 <main>
@@ -249,6 +253,14 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
         <p>Every product you've scanned, tracked over time: how often you buy it and what it costs, averaged out as more scans come in.</p>
       </div>
       <div id="itemsBody" style="display:flex;flex-direction:column;gap:14px"></div>
+    </section>
+
+    <section id="v-till" class="view" hidden>
+      <div class="sect">
+        <h2>Till</h2>
+        <p>Count what's in the till and sign it off, and log whatever's taken out — each entry carries a time, an amount and a name.</p>
+      </div>
+      <div id="tillBody" style="display:flex;flex-direction:column;gap:14px"></div>
     </section>
   </div>
 </main>
@@ -779,6 +791,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
   // ---------- Roster and wages (expenditure) ----------
   const RD = D.roster || {}, ROLES = RD.roles || {};
   const RO = (RD.rosters || []).slice().sort((a, b) => (a.from < b.from ? -1 : 1));
+  const STAFF = Array.from(new Set(RO.flatMap((r) => r.shifts.flatMap((s) => Object.keys(s.staff))))).sort();
   // A roster applies from its Monday until a newer one starts.
   const rosterFor = (w) => (w > latestComplete ? null : RO.filter((r) => r.from <= w).pop() || null);
   const wagesOf = (r) => (r ? sum(r.shifts, (s) => sum(s.cost, (v) => v)) : 0);
@@ -1121,16 +1134,130 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     return Object.values(m).filter((x) => x.v > 0).sort((a, b) => b.v - a.v).map((x) => Object.assign(x, { color: col[x.name] }));
   }
 
+  // ---------- Till: count what's in the till, and cash taken out, each signed with a time, amount and name ----------
+  const nowHHMM = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  const tillId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  function loadTill() {
+    try { const t = JSON.parse(localStorage.getItem('mgf-till') || '{}'); return { counts: Array.isArray(t.counts) ? t.counts : [], outs: Array.isArray(t.outs) ? t.outs : [] }; }
+    catch (e) { return { counts: [], outs: [] }; }
+  }
+  const TILL = loadTill();
+  const saveTill = () => { try { localStorage.setItem('mgf-till', JSON.stringify(TILL)); } catch (e) {} };
+  const fieldLabel = (input, text) => { const id = 'f' + Math.random().toString(36).slice(2, 8); input.id = id; const l = el('label', null, text); l.htmlFor = id; return l; };
+
+  function buildTillForm(kind, title, note) {
+    const c = card(title, note);
+    const row1 = el('div', 'bar');
+    const dateInp = document.createElement('input'); dateInp.type = 'date'; dateInp.value = todayIso;
+    const timeInp = document.createElement('input'); timeInp.type = 'time'; timeInp.value = nowHHMM();
+    const amtInp = document.createElement('input'); amtInp.type = 'number'; amtInp.step = '0.05'; amtInp.min = '0'; amtInp.placeholder = '0.00'; amtInp.style.width = '8em';
+    row1.append(fieldLabel(dateInp, 'Date'), dateInp, fieldLabel(timeInp, 'Time'), timeInp, fieldLabel(amtInp, 'Amount'), amtInp);
+    c.appendChild(row1);
+
+    const row2 = el('div', 'bar');
+    const personSel = document.createElement('select');
+    personSel.appendChild(new Option('Choose who…', ''));
+    STAFF.forEach((n) => personSel.appendChild(new Option(n, n)));
+    personSel.appendChild(new Option('Someone else…', '__other__'));
+    const otherInp = document.createElement('input'); otherInp.type = 'text'; otherInp.placeholder = 'Name'; otherInp.hidden = true; otherInp.style.width = '10em';
+    personSel.addEventListener('change', () => { otherInp.hidden = personSel.value !== '__other__'; if (!otherInp.hidden) otherInp.focus(); });
+    row2.append(fieldLabel(personSel, 'Signed by'), personSel, otherInp);
+    c.appendChild(row2);
+
+    const row3 = el('div', 'bar');
+    const noteInp = document.createElement('input'); noteInp.type = 'text'; noteInp.placeholder = kind === 'count' ? 'Note (optional)' : 'Reason (optional) — e.g. bank drop, change made up';
+    noteInp.style.flex = '1'; noteInp.style.minWidth = '180px';
+    const saveBtn = el('button', 'chip', 'Sign & save');
+    row3.append(noteInp, saveBtn);
+    c.appendChild(row3);
+
+    const statusEl = el('p', 'note'); c.appendChild(statusEl);
+
+    saveBtn.addEventListener('click', () => {
+      const person = (personSel.value === '__other__' ? otherInp.value : personSel.value).trim();
+      const amount = Math.round(Number(amtInp.value) * 100) / 100;
+      if (!person) { statusEl.textContent = 'Choose or type who is signing this off.'; return; }
+      if (!amount || amount <= 0) { statusEl.textContent = 'Enter an amount.'; return; }
+      const entry = { id: tillId(), date: dateInp.value || todayIso, time: timeInp.value || nowHHMM(), person, amount, note: noteInp.value.trim() };
+      TILL[kind === 'count' ? 'counts' : 'outs'].push(entry);
+      saveTill();
+      statusEl.textContent = 'Saved — ' + money2(amount) + ' signed by ' + person + ' at ' + entry.time + '.';
+      amtInp.value = ''; noteInp.value = ''; timeInp.value = nowHHMM(); dateInp.value = todayIso;
+      personSel.value = ''; otherInp.hidden = true; otherInp.value = '';
+      refreshTillViews();
+    });
+    return c;
+  }
+
+  function removeTillEntry(kind, id) {
+    const key = kind === 'count' ? 'counts' : 'outs';
+    TILL[key] = TILL[key].filter((e) => e.id !== id);
+    saveTill();
+    refreshTillViews();
+  }
+
+  function refreshTillViews() {
+    const tiles = $('#tillTiles'); tiles.replaceChildren();
+    const lastCount = TILL.counts.slice().sort((a, b) => ((a.date + a.time) < (b.date + b.time) ? 1 : -1))[0];
+    tiles.appendChild(tile('In the till', lastCount ? money2(lastCount.amount) : '—',
+      lastCount ? ('Counted by ' + lastCount.person + ' · ' + fmtDay(lastCount.date, { day: 'numeric', month: 'short' }) + ' ' + lastCount.time) : 'Nothing counted yet'));
+    const todayOuts = TILL.outs.filter((o) => o.date === todayIso);
+    tiles.appendChild(tile('Taken out today', money2(sum(todayOuts, (o) => o.amount)), count(todayOuts.length) + (todayOuts.length === 1 ? ' entry' : ' entries')));
+    const wkStart = weekOf(todayIso);
+    const weekOuts = TILL.outs.filter((o) => o.date >= wkStart);
+    tiles.appendChild(tile('Taken out this week', money2(sum(weekOuts, (o) => o.amount)), 'Since ' + fmtDay(wkStart, { day: 'numeric', month: 'short' })));
+
+    const table = $('#tillLogTable'); table.replaceChildren();
+    const all = TILL.counts.map((e) => Object.assign({ kind: 'count' }, e)).concat(TILL.outs.map((e) => Object.assign({ kind: 'out' }, e)));
+    all.sort((a, b) => ((a.date + a.time) < (b.date + b.time) ? 1 : -1));
+    const hr = el('tr'); ['Date', 'Time', 'Type', 'Amount', 'Signed by', 'Note', ''].forEach((h) => hr.appendChild(el('th', null, h)));
+    const thead = el('thead'); thead.appendChild(hr); table.appendChild(thead);
+    const tb = el('tbody');
+    if (!all.length) { const tr = el('tr'); const td = el('td', 'empty', 'Nothing logged yet.'); td.colSpan = 7; td.style.textAlign = 'center'; tr.appendChild(td); tb.appendChild(tr); }
+    all.forEach((e) => {
+      const tr = el('tr');
+      tr.appendChild(el('td', null, fmtDay(e.date, { day: 'numeric', month: 'short' })));
+      tr.appendChild(el('td', null, e.time || ''));
+      const tdType = el('td'); tdType.appendChild(el('span', 'tillBadge ' + (e.kind === 'count' ? 'in' : 'out'), e.kind === 'count' ? 'Count' : 'Out')); tr.appendChild(tdType);
+      tr.appendChild(el('td', null, money2(e.amount)));
+      tr.appendChild(el('td', null, e.person || ''));
+      tr.appendChild(el('td', null, e.note || ''));
+      const tdDel = el('td'); const delBtn = el('button', 'chip', '✕'); delBtn.title = 'Delete this entry'; delBtn.setAttribute('aria-label', 'Delete this entry');
+      delBtn.addEventListener('click', () => removeTillEntry(e.kind, e.id));
+      tdDel.appendChild(delBtn); tr.appendChild(tdDel);
+      tb.appendChild(tr);
+    });
+    table.appendChild(tb);
+  }
+
+  let tillBuilt = false;
+  function renderTill() {
+    const body = $('#tillBody');
+    if (!tillBuilt) {
+      body.replaceChildren();
+      const tiles = el('div', 'tiles'); tiles.id = 'tillTiles'; body.appendChild(tiles);
+      const grid = el('div', 'grid');
+      grid.appendChild(buildTillForm('count', 'Count the till', "What's in the till right now — at open, close, or a shift change."));
+      grid.appendChild(buildTillForm('out', 'Cash taken out', 'A till drop, float adjustment, or any cash taken out.'));
+      body.appendChild(grid);
+      const logCard = card('Till log', 'Every count and cash-out, newest first. Stored on this device.');
+      const tw = el('div', 'tw'); const table = el('table'); table.id = 'tillLogTable'; tw.appendChild(table); logCard.appendChild(tw);
+      body.appendChild(logCard);
+      tillBuilt = true;
+    }
+    refreshTillViews();
+  }
+
   // ---------- Routing ----------
   function render() {
-    const tab = ['week', 'abacus', 'nextorder', 'roster', 'items'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'week';
+    const tab = ['week', 'abacus', 'nextorder', 'roster', 'items', 'till'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'week';
     state.tab = tab;
     document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.tab === tab ? 'page' : 'false'));
-    $('#v-week').hidden = tab !== 'week'; $('#v-sys').hidden = tab !== 'abacus' && tab !== 'nextorder'; $('#v-roster').hidden = tab !== 'roster'; $('#v-items').hidden = tab !== 'items';
+    $('#v-week').hidden = tab !== 'week'; $('#v-sys').hidden = tab !== 'abacus' && tab !== 'nextorder'; $('#v-roster').hidden = tab !== 'roster'; $('#v-items').hidden = tab !== 'items'; $('#v-till').hidden = tab !== 'till';
     $('#cmpWrap').style.display = tab === 'week' ? 'contents' : 'none';
-    $('#weekBar').hidden = tab === 'items';
+    $('#weekBar').hidden = tab === 'items' || tab === 'till';
     sel.value = tab === 'roster' ? state.roWeek : state.week;
-    if (tab === 'week') renderWeek(); else if (tab === 'roster') renderRoster(); else if (tab === 'items') renderItems(); else renderSys(tab);
+    if (tab === 'week') renderWeek(); else if (tab === 'roster') renderRoster(); else if (tab === 'items') renderItems(); else if (tab === 'till') renderTill(); else renderSys(tab);
   }
   const save = () => { try { localStorage.setItem('mgf-sales', JSON.stringify({ period: state.period, view: state.view, range: state.range, style: state.style })); } catch (e) {} };
   sel.addEventListener('change', () => { if (state.tab === 'roster') state.roWeek = sel.value; else state.week = sel.value; render(); });
