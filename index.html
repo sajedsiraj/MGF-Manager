@@ -1135,6 +1135,65 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
   }
 
   // ---------- Till: count what's in the till, and cash taken out, each signed with a time, amount and name ----------
+  // Shared between devices by reading/writing till-data.json straight from this GitHub repo's API.
+  // The access token lives only in this browser's localStorage — it is never written into the page or sent anywhere but github.com.
+  const GH_OWNER = 'sajedsiraj', GH_REPO = 'mgf-manager', GH_PATH = 'till-data.json', GH_BRANCH = 'main';
+  const GH = { token: '', sha: null, synced: false, syncing: false };
+  try { GH.token = localStorage.getItem('mgf-gh-token') || ''; } catch (e) {}
+  const utf8ToB64 = (str) => { const bytes = new TextEncoder().encode(str); let bin = ''; bytes.forEach((b) => { bin += String.fromCharCode(b); }); return btoa(bin); };
+  const b64ToUtf8 = (b64) => { const bin = atob(b64.replace(/\n/g, '')); const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0)); return new TextDecoder().decode(bytes); };
+  const ghUrl = () => 'https://api.github.com/repos/' + GH_OWNER + '/' + GH_REPO + '/contents/' + GH_PATH;
+  const ghHeaders = () => ({ Authorization: 'Bearer ' + GH.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' });
+  async function ghGetFile() {
+    const res = await fetch(ghUrl() + '?ref=' + GH_BRANCH + '&t=' + Date.now(), { headers: ghHeaders(), cache: 'no-store' });
+    if (res.status === 404) return { data: { counts: [], outs: [] }, sha: null };
+    if (!res.ok) { const e = new Error('GitHub said ' + res.status); e.status = res.status; throw e; }
+    const j = await res.json();
+    let data;
+    try { data = JSON.parse(b64ToUtf8(j.content)); } catch (e) { data = { counts: [], outs: [] }; }
+    return { data: { counts: Array.isArray(data.counts) ? data.counts : [], outs: Array.isArray(data.outs) ? data.outs : [] }, sha: j.sha };
+  }
+  async function ghPutFile(data, sha, message) {
+    const body = { message: message || 'Update till log', content: utf8ToB64(JSON.stringify(data, null, 2)), branch: GH_BRANCH };
+    if (sha) body.sha = sha;
+    const res = await fetch(ghUrl(), { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()), body: JSON.stringify(body) });
+    if (!res.ok) { const e = new Error(res.status === 409 ? 'conflict' : 'GitHub said ' + res.status); e.status = res.status; throw e; }
+    const j = await res.json();
+    return j.content.sha;
+  }
+  // Pull the latest file, apply a change, and write it straight back — retrying once if a sister saved in between.
+  async function ghMutate(mutateFn, message) {
+    if (!GH.token) { mutateFn(TILL); saveTill(); return { ok: true }; }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { data, sha } = await ghGetFile();
+        mutateFn(data);
+        const newSha = await ghPutFile(data, sha, message);
+        GH.sha = newSha; GH.synced = true;
+        TILL.counts = data.counts; TILL.outs = data.outs;
+        saveTill();
+        return { ok: true };
+      } catch (e) {
+        if (e.status === 409 && attempt === 0) continue;
+        GH.synced = false;
+        return { ok: false, error: e };
+      }
+    }
+    return { ok: false };
+  }
+  async function ghRefresh() {
+    if (!GH.token) return;
+    GH.syncing = true; renderTillSync();
+    try {
+      const { data, sha } = await ghGetFile();
+      TILL.counts = data.counts; TILL.outs = data.outs; GH.sha = sha; GH.synced = true;
+      saveTill();
+    } catch (e) { GH.synced = false; }
+    GH.syncing = false;
+    renderTillSync();
+    refreshTillViews();
+  }
+
   const nowHHMM = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
   const tillId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   function loadTill() {
@@ -1144,6 +1203,60 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
   const TILL = loadTill();
   const saveTill = () => { try { localStorage.setItem('mgf-till', JSON.stringify(TILL)); } catch (e) {} };
   const fieldLabel = (input, text) => { const id = 'f' + Math.random().toString(36).slice(2, 8); input.id = id; const l = el('label', null, text); l.htmlFor = id; return l; };
+
+  function buildTillSyncCard() {
+    const c = card('Shared till', "Connect once per device with a GitHub token so you and your sisters see the same till. Paste it in here only — never share it in a chat or message.");
+    const statusP = el('p', 'note'); statusP.id = 'tillSyncStatus'; c.appendChild(statusP);
+    const row = el('div', 'bar'); row.id = 'tillSyncRow'; c.appendChild(row);
+    return c;
+  }
+
+  function renderTillSync() {
+    const statusP = $('#tillSyncStatus'); const row = $('#tillSyncRow');
+    if (!statusP || !row) return;
+    row.replaceChildren();
+    if (GH.token) {
+      statusP.textContent = GH.syncing ? 'Syncing with GitHub…' : (GH.synced ? 'Shared on GitHub — this device is connected.' : 'Connected, but the last sync failed — check your connection and try again.');
+      const refreshBtn = el('button', 'chip', 'Check for updates');
+      refreshBtn.addEventListener('click', () => ghRefresh());
+      const disconnectBtn = el('button', 'chip', 'Disconnect this device');
+      disconnectBtn.addEventListener('click', () => {
+        GH.token = ''; GH.sha = null; GH.synced = false;
+        try { localStorage.removeItem('mgf-gh-token'); } catch (e) {}
+        renderTillSync();
+      });
+      row.append(refreshBtn, disconnectBtn);
+    } else {
+      statusP.textContent = 'Not connected — entries are only saved on this device.';
+      const tokenInp = document.createElement('input'); tokenInp.type = 'password'; tokenInp.placeholder = 'Paste GitHub token'; tokenInp.style.minWidth = '220px'; tokenInp.autocomplete = 'off';
+      const connectBtn = el('button', 'chip', 'Connect');
+      connectBtn.addEventListener('click', async () => {
+        const tok = tokenInp.value.trim();
+        if (!tok) return;
+        connectBtn.disabled = true; statusP.textContent = 'Checking…';
+        GH.token = tok;
+        try {
+          const { data, sha } = await ghGetFile();
+          if (data.counts.length || data.outs.length || (!TILL.counts.length && !TILL.outs.length)) {
+            TILL.counts = data.counts; TILL.outs = data.outs; GH.sha = sha;
+          } else {
+            GH.sha = await ghPutFile(TILL, sha, 'Seed till log from this device');
+          }
+          try { localStorage.setItem('mgf-gh-token', tok); } catch (e) {}
+          GH.synced = true; saveTill();
+        } catch (e) {
+          GH.token = '';
+          statusP.textContent = (e.status === 401 || e.status === 403) ? 'That token was not accepted — check it and try again.' : 'Could not reach GitHub — try again.';
+          connectBtn.disabled = false;
+          return;
+        }
+        connectBtn.disabled = false;
+        renderTillSync();
+        refreshTillViews();
+      });
+      row.append(tokenInp, connectBtn);
+    }
+  }
 
   function buildTillForm(kind, title, note) {
     const c = card(title, note);
@@ -1173,26 +1286,34 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
 
     const statusEl = el('p', 'note'); c.appendChild(statusEl);
 
-    saveBtn.addEventListener('click', () => {
+    saveBtn.addEventListener('click', async () => {
       const person = (personSel.value === '__other__' ? otherInp.value : personSel.value).trim();
       const amount = Math.round(Number(amtInp.value) * 100) / 100;
       if (!person) { statusEl.textContent = 'Choose or type who is signing this off.'; return; }
       if (!amount || amount <= 0) { statusEl.textContent = 'Enter an amount.'; return; }
       const entry = { id: tillId(), date: dateInp.value || todayIso, time: timeInp.value || nowHHMM(), person, amount, note: noteInp.value.trim() };
-      TILL[kind === 'count' ? 'counts' : 'outs'].push(entry);
-      saveTill();
-      statusEl.textContent = 'Saved — ' + money2(amount) + ' signed by ' + person + ' at ' + entry.time + '.';
-      amtInp.value = ''; noteInp.value = ''; timeInp.value = nowHHMM(); dateInp.value = todayIso;
-      personSel.value = ''; otherInp.hidden = true; otherInp.value = '';
+      saveBtn.disabled = true;
+      statusEl.textContent = GH.token ? 'Saving to GitHub…' : 'Saving…';
+      const key = kind === 'count' ? 'counts' : 'outs';
+      const result = await ghMutate((data) => data[key].push(entry), (kind === 'count' ? 'Till count' : 'Till cash out') + ' — ' + money2(amount) + ' by ' + person);
+      saveBtn.disabled = false;
+      if (result.ok) {
+        statusEl.textContent = 'Saved — ' + money2(amount) + ' signed by ' + person + ' at ' + entry.time + (GH.token ? ' · shared on GitHub.' : '.');
+        amtInp.value = ''; noteInp.value = ''; timeInp.value = nowHHMM(); dateInp.value = todayIso;
+        personSel.value = ''; otherInp.hidden = true; otherInp.value = '';
+      } else {
+        statusEl.textContent = (result.error && (result.error.status === 401 || result.error.status === 403)) ? 'GitHub token not accepted — reconnect below.' : 'Could not save — check your connection and try again.';
+      }
+      renderTillSync();
       refreshTillViews();
     });
     return c;
   }
 
-  function removeTillEntry(kind, id) {
+  async function removeTillEntry(kind, id) {
     const key = kind === 'count' ? 'counts' : 'outs';
-    TILL[key] = TILL[key].filter((e) => e.id !== id);
-    saveTill();
+    await ghMutate((data) => { data[key] = data[key].filter((e) => e.id !== id); }, 'Remove till entry');
+    renderTillSync();
     refreshTillViews();
   }
 
@@ -1235,15 +1356,18 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     const body = $('#tillBody');
     if (!tillBuilt) {
       body.replaceChildren();
+      body.appendChild(buildTillSyncCard());
       const tiles = el('div', 'tiles'); tiles.id = 'tillTiles'; body.appendChild(tiles);
       const grid = el('div', 'grid');
       grid.appendChild(buildTillForm('count', 'Count the till', "What's in the till right now — at open, close, or a shift change."));
       grid.appendChild(buildTillForm('out', 'Cash taken out', 'A till drop, float adjustment, or any cash taken out.'));
       body.appendChild(grid);
-      const logCard = card('Till log', 'Every count and cash-out, newest first. Stored on this device.');
+      const logCard = card('Till log', 'Every count and cash-out, newest first.');
       const tw = el('div', 'tw'); const table = el('table'); table.id = 'tillLogTable'; tw.appendChild(table); logCard.appendChild(tw);
       body.appendChild(logCard);
       tillBuilt = true;
+      renderTillSync();
+      ghRefresh();
     }
     refreshTillViews();
   }
