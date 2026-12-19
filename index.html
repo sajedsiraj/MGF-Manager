@@ -1143,7 +1143,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
   const utf8ToB64 = (str) => { const bytes = new TextEncoder().encode(str); let bin = ''; bytes.forEach((b) => { bin += String.fromCharCode(b); }); return btoa(bin); };
   const b64ToUtf8 = (b64) => { const bin = atob(b64.replace(/\n/g, '')); const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0)); return new TextDecoder().decode(bytes); };
   const ghUrl = () => 'https://api.github.com/repos/' + GH_OWNER + '/' + GH_REPO + '/contents/' + GH_PATH;
-  const ghHeaders = () => ({ Authorization: 'Bearer ' + GH.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' });
+  const ghHeaders = () => { const h = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }; if (GH.token) h.Authorization = 'Bearer ' + GH.token; return h; };
   async function ghGetFile() {
     const res = await fetch(ghUrl() + '?ref=' + GH_BRANCH + '&t=' + Date.now(), { headers: ghHeaders(), cache: 'no-store' });
     if (res.status === 404) return { data: { counts: [], outs: [] }, sha: null };
@@ -1194,6 +1194,61 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     refreshTillViews();
   }
 
+  // A PIN never leaves this browser — it only unlocks the real GitHub token, which is the one
+  // thing that's encrypted (per person) and stored in till-auth.json so a new device can use it.
+  const GH_AUTH_PATH = 'till-auth.json';
+  const PIN_ITERATIONS = 150000;
+  let authEntries = [];
+  const randBytes = (n) => { const b = new Uint8Array(n); crypto.getRandomValues(b); return b; };
+  const bytesToB64 = (bytes) => { let bin = ''; bytes.forEach((b) => { bin += String.fromCharCode(b); }); return btoa(bin); };
+  const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  async function deriveKeyFromPin(pin, saltBytes) {
+    const keyMaterial = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: saltBytes, iterations: PIN_ITERATIONS, hash: 'SHA-256' }, keyMaterial, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+  async function encryptTokenWithPin(token, pin) {
+    const salt = randBytes(16), iv = randBytes(12);
+    const key = await deriveKeyFromPin(pin, salt);
+    const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(token));
+    return { salt: bytesToB64(salt), iv: bytesToB64(iv), cipher: bytesToB64(new Uint8Array(cipherBuf)) };
+  }
+  async function decryptTokenWithPin(entry, pin) {
+    const key = await deriveKeyFromPin(pin, b64ToBytes(entry.salt));
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBytes(entry.iv) }, key, b64ToBytes(entry.cipher));
+    return new TextDecoder().decode(plainBuf);
+  }
+  async function loadAuthEntries() {
+    try {
+      const res = await fetch('https://api.github.com/repos/' + GH_OWNER + '/' + GH_REPO + '/contents/' + GH_AUTH_PATH + '?ref=' + GH_BRANCH + '&t=' + Date.now(), { cache: 'no-store' });
+      if (res.status === 404) { authEntries = []; return; }
+      if (!res.ok) return;
+      const j = await res.json();
+      const data = JSON.parse(b64ToUtf8(j.content));
+      authEntries = Array.isArray(data.users) ? data.users : [];
+    } catch (e) { /* keep whatever we already had */ }
+  }
+  async function saveAuthEntry(name, pin) {
+    const entry = Object.assign({ name }, await encryptTokenWithPin(GH.token, pin));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await fetch('https://api.github.com/repos/' + GH_OWNER + '/' + GH_REPO + '/contents/' + GH_AUTH_PATH + '?ref=' + GH_BRANCH + '&t=' + Date.now(), { headers: ghHeaders(), cache: 'no-store' });
+      let data = { users: [] }, sha = null;
+      if (res.status !== 404) {
+        if (!res.ok) { const e = new Error('GitHub said ' + res.status); e.status = res.status; throw e; }
+        const j = await res.json();
+        sha = j.sha;
+        try { data = JSON.parse(b64ToUtf8(j.content)); } catch (e2) {}
+        if (!Array.isArray(data.users)) data.users = [];
+      }
+      data.users = data.users.filter((u) => u.name !== name).concat([entry]);
+      const body = { message: 'Set PIN for ' + name, content: utf8ToB64(JSON.stringify(data, null, 2)), branch: GH_BRANCH };
+      if (sha) body.sha = sha;
+      const putRes = await fetch('https://api.github.com/repos/' + GH_OWNER + '/' + GH_REPO + '/contents/' + GH_AUTH_PATH, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()), body: JSON.stringify(body) });
+      if (putRes.ok) { authEntries = data.users; return; }
+      if (putRes.status === 409 && attempt === 0) continue;
+      const e = new Error('GitHub said ' + putRes.status); e.status = putRes.status; throw e;
+    }
+  }
+
   const nowHHMM = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
   const tillId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   function loadTill() {
@@ -1207,16 +1262,21 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
   function buildTillSyncCard() {
     const c = card('Shared till', 'Connect once per device to sync.');
     const statusP = el('p', 'note'); statusP.id = 'tillSyncStatus'; c.appendChild(statusP);
-    const row = el('div', 'bar'); row.id = 'tillSyncRow'; c.appendChild(row);
+    const body = el('div'); body.id = 'tillSyncBody'; body.style.display = 'flex'; body.style.flexDirection = 'column'; body.style.gap = '10px'; c.appendChild(body);
     return c;
   }
 
+  let showTokenSetup = false;
+
   function renderTillSync() {
-    const statusP = $('#tillSyncStatus'); const row = $('#tillSyncRow');
-    if (!statusP || !row) return;
-    row.replaceChildren();
+    const statusP = $('#tillSyncStatus'); const body = $('#tillSyncBody');
+    if (!statusP || !body) return;
+    body.replaceChildren();
+
     if (GH.token) {
       statusP.textContent = GH.syncing ? 'Syncing with GitHub…' : (GH.synced ? 'Shared on GitHub — this device is connected.' : 'Connected, but the last sync failed — check your connection and try again.');
+
+      const row = el('div', 'bar');
       const refreshBtn = el('button', 'chip', 'Check for updates');
       refreshBtn.addEventListener('click', () => ghRefresh());
       const disconnectBtn = el('button', 'chip', 'Disconnect this device');
@@ -1226,35 +1286,110 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
         renderTillSync();
       });
       row.append(refreshBtn, disconnectBtn);
+      body.appendChild(row);
+
+      const mgmtP = el('p', 'note', authEntries.length ? ('PINs set for: ' + authEntries.map((u) => u.name).join(', ') + '.') : 'No one has a PIN yet — set one below.');
+      body.appendChild(mgmtP);
+
+      const pinRow = el('div', 'bar');
+      const nameSel = document.createElement('select');
+      STAFF.forEach((n) => nameSel.appendChild(new Option(n, n)));
+      const pin1 = document.createElement('input'); pin1.type = 'tel'; pin1.inputMode = 'numeric'; pin1.placeholder = 'New PIN'; pin1.style.width = '7em';
+      const pin2 = document.createElement('input'); pin2.type = 'tel'; pin2.inputMode = 'numeric'; pin2.placeholder = 'Confirm PIN'; pin2.style.width = '8em';
+      const setPinBtn = el('button', 'chip', 'Set PIN');
+      pinRow.append(fieldLabel(nameSel, 'Person'), nameSel, pin1, pin2, setPinBtn);
+      body.appendChild(pinRow);
+      const pinMsg = el('p', 'note'); body.appendChild(pinMsg);
+
+      setPinBtn.addEventListener('click', async () => {
+        const name = nameSel.value;
+        if (pin1.value.length < 4) { pinMsg.textContent = 'Use at least 4 digits.'; return; }
+        if (pin1.value !== pin2.value) { pinMsg.textContent = "PINs don't match."; return; }
+        setPinBtn.disabled = true; pinMsg.textContent = 'Saving…';
+        try {
+          await saveAuthEntry(name, pin1.value);
+          renderTillSync();
+        } catch (e) {
+          pinMsg.textContent = 'Could not save — try again.';
+          setPinBtn.disabled = false;
+        }
+      });
     } else {
       statusP.textContent = 'Not connected — entries are only saved on this device.';
-      const tokenInp = document.createElement('input'); tokenInp.type = 'password'; tokenInp.placeholder = 'Paste GitHub token'; tokenInp.style.minWidth = '220px'; tokenInp.autocomplete = 'off';
-      const connectBtn = el('button', 'chip', 'Connect');
-      connectBtn.addEventListener('click', async () => {
-        const tok = tokenInp.value.trim();
-        if (!tok) return;
-        connectBtn.disabled = true; statusP.textContent = 'Checking…';
-        GH.token = tok;
-        try {
-          const { data, sha } = await ghGetFile();
-          if (data.counts.length || data.outs.length || (!TILL.counts.length && !TILL.outs.length)) {
-            TILL.counts = data.counts; TILL.outs = data.outs; GH.sha = sha;
-          } else {
-            GH.sha = await ghPutFile(TILL, sha, 'Seed till log from this device');
+
+      if (authEntries.length && !showTokenSetup) {
+        const row = el('div', 'bar');
+        const nameSel = document.createElement('select');
+        nameSel.appendChild(new Option('Who are you?', ''));
+        authEntries.forEach((u) => nameSel.appendChild(new Option(u.name, u.name)));
+        const pinInp = document.createElement('input'); pinInp.type = 'tel'; pinInp.inputMode = 'numeric'; pinInp.placeholder = 'PIN'; pinInp.style.width = '7em';
+        const unlockBtn = el('button', 'chip', 'Unlock');
+        row.append(nameSel, pinInp, unlockBtn);
+        body.appendChild(row);
+        const msg = el('p', 'note'); body.appendChild(msg);
+
+        unlockBtn.addEventListener('click', async () => {
+          const entry = authEntries.find((u) => u.name === nameSel.value);
+          if (!entry) { msg.textContent = 'Choose your name.'; return; }
+          if (!pinInp.value) { msg.textContent = 'Enter your PIN.'; return; }
+          unlockBtn.disabled = true; msg.textContent = 'Checking…';
+          try {
+            const token = await decryptTokenWithPin(entry, pinInp.value);
+            GH.token = token;
+            try { localStorage.setItem('mgf-gh-token', token); } catch (e) {}
+            GH.synced = true;
+            renderTillSync();
+            refreshTillViews();
+            ghRefresh();
+          } catch (e) {
+            msg.textContent = 'Wrong PIN — try again.';
+            unlockBtn.disabled = false;
           }
-          try { localStorage.setItem('mgf-gh-token', tok); } catch (e) {}
-          GH.synced = true; saveTill();
-        } catch (e) {
-          GH.token = '';
-          statusP.textContent = (e.status === 401 || e.status === 403) ? 'That token was not accepted — check it and try again.' : 'Could not reach GitHub — try again.';
-          connectBtn.disabled = false;
-          return;
+        });
+
+        const altBtn = el('button', 'chip', 'Set up with a GitHub token instead');
+        altBtn.addEventListener('click', () => { showTokenSetup = true; renderTillSync(); });
+        body.appendChild(altBtn);
+      } else {
+        const row = el('div', 'bar');
+        const tokenInp = document.createElement('input'); tokenInp.type = 'password'; tokenInp.placeholder = 'Paste GitHub token'; tokenInp.style.minWidth = '220px'; tokenInp.autocomplete = 'off';
+        const connectBtn = el('button', 'chip', 'Connect');
+        row.append(tokenInp, connectBtn);
+        body.appendChild(row);
+        const msg = el('p', 'note'); body.appendChild(msg);
+
+        if (authEntries.length) {
+          const backBtn = el('button', 'chip', 'Use a PIN instead');
+          backBtn.addEventListener('click', () => { showTokenSetup = false; renderTillSync(); });
+          body.appendChild(backBtn);
         }
-        connectBtn.disabled = false;
-        renderTillSync();
-        refreshTillViews();
-      });
-      row.append(tokenInp, connectBtn);
+
+        connectBtn.addEventListener('click', async () => {
+          const tok = tokenInp.value.trim();
+          if (!tok) return;
+          connectBtn.disabled = true; msg.textContent = 'Checking…';
+          GH.token = tok;
+          try {
+            const { data, sha } = await ghGetFile();
+            if (data.counts.length || data.outs.length || (!TILL.counts.length && !TILL.outs.length)) {
+              TILL.counts = data.counts; TILL.outs = data.outs; GH.sha = sha;
+            } else {
+              GH.sha = await ghPutFile(TILL, sha, 'Seed till log from this device');
+            }
+            try { localStorage.setItem('mgf-gh-token', tok); } catch (e) {}
+            GH.synced = true; saveTill();
+          } catch (e) {
+            GH.token = '';
+            msg.textContent = (e.status === 401 || e.status === 403) ? 'That token was not accepted — check it and try again.' : 'Could not reach GitHub — try again.';
+            connectBtn.disabled = false;
+            return;
+          }
+          connectBtn.disabled = false;
+          showTokenSetup = false;
+          renderTillSync();
+          refreshTillViews();
+        });
+      }
     }
   }
 
@@ -1367,6 +1502,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
       body.appendChild(logCard);
       tillBuilt = true;
       renderTillSync();
+      loadAuthEntries().then(() => renderTillSync());
       ghRefresh();
     }
     refreshTillViews();
