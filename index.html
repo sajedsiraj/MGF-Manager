@@ -1205,7 +1205,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
   const fieldLabel = (input, text) => { const id = 'f' + Math.random().toString(36).slice(2, 8); input.id = id; const l = el('label', null, text); l.htmlFor = id; return l; };
 
   function buildTillSyncCard() {
-    const c = card('Shared till', "Connect once per device with a GitHub token so you and your sisters see the same till. Paste it in here only — never share it in a chat or message.");
+    const c = card('Shared till', 'Connect once per device to sync.');
     const statusP = el('p', 'note'); statusP.id = 'tillSyncStatus'; c.appendChild(statusP);
     const row = el('div', 'bar'); row.id = 'tillSyncRow'; c.appendChild(row);
     return c;
