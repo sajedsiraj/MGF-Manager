@@ -9,5 +9,14 @@
       "note": ""
     }
   ],
-  "outs": []
+  "outs": [
+    {
+      "id": "tmy46yooplod05",
+      "date": "2026-12-26",
+      "time": "17:02",
+      "person": "Sajed",
+      "amount": 200,
+      "note": ""
+    }
+  ]
 }
