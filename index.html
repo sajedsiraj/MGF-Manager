@@ -7,53 +7,51 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#0B0807">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="My Grill Friend">
 <meta name="format-detection" content="telephone=no">
 <script>
-/* Set the chosen appearance before anything is drawn. */
-try { var t = localStorage.getItem('mgf-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+/* Set the chosen appearance before anything is drawn. Black unless someone picks otherwise. */
+var systemDark = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  var t; try { t = localStorage.getItem('mgf-theme'); } catch (e) {}
+  var light = t === 'light' || (t === 'auto' && !systemDark.matches);
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  document.querySelector('meta[name="theme-color"]').content = light ? '#FAF4E8' : '#0B0807';
+}
+applyTheme(); systemDark.addEventListener('change', applyTheme);
 </script>
 <style>
-/* ---------- Colours: iOS surfaces, with the logo's red and orange ---------- */
+/* ---------- Colours: the logo's red and gold on black ---------- */
 :root {
-  color-scheme: light;
-  --bg: #F2F2F7; --card: #FFFFFF; --thumb: #FFFFFF; --sheet: #F2F2F7; --raised: #FFFFFF;
-  --ink: #000000; --ink2: #66666C; --ink3: #A5A5AC;
-  --sep: rgba(60,60,67,.16); --fill: rgba(118,118,128,.12); --fill2: rgba(118,118,128,.2);
-  --tint: #D3271B; --tint-fill: #D92D20; --tint-soft: rgba(217,45,32,.1);
-  --dine: #D92D20; --deliv: #F59E0B; --ghost: #C9C9D1;
-  --blue: #2F7DE1; --purple: #8E4EC6; --green: #1F9D4D; --grey: #9A9AA3;
-  --up: #1A7F3C; --down: #C4281C;
-  --glass: rgba(255,255,255,.72); --glass-line: rgba(0,0,0,.07);
-  --shadow: 0 8px 30px rgba(0,0,0,.12), 0 1px 3px rgba(0,0,0,.06);
+  color-scheme: dark;
+  --bg: #0B0807; --card: #1B1512; --thumb: #493B2F; --sheet: #1B1512; --raised: #2B221C;
+  --ink: #FFFAF2; --ink2: #B5A899; --ink3: #7D7165;
+  --sep: rgba(226,190,140,.17); --fill: rgba(226,190,140,.12); --fill2: rgba(226,190,140,.22);
+  --tint: #F5B02E; --tint-fill: #D41A10; --tint-soft: rgba(245,176,46,.15);
+  --dine: #DE2A1E; --deliv: #DFA01E; --sand: #F3DDB0; --ghost: #57493D; --grey: #857769;
+  --up: #45C972; --down: #FF6F61;
+  --glass: rgba(34,26,21,.8); --glass-line: rgba(245,190,90,.16);
+  --shadow: 0 8px 30px rgba(0,0,0,.55);
 }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  color-scheme: dark;
-  --bg: #000000; --card: #1C1C1E; --thumb: #5F5F65; --sheet: #1C1C1E; --raised: #2C2C2E;
-  --ink: #FFFFFF; --ink2: #A1A1A8; --ink3: #6C6C72;
-  --sep: rgba(120,120,128,.32); --fill: rgba(118,118,128,.24); --fill2: rgba(118,118,128,.4);
-  --tint: #FF6257; --tint-fill: #E03A2F; --tint-soft: rgba(255,98,87,.16);
-  --dine: #E03A2F; --deliv: #E89410; --ghost: #55555C;
-  --blue: #3B8DF0; --purple: #A065D9; --green: #30B65C; --grey: #7C7C84;
-  --up: #3DD068; --down: #FF7B72;
-  --glass: rgba(40,40,43,.72); --glass-line: rgba(255,255,255,.1);
-  --shadow: 0 8px 30px rgba(0,0,0,.5);
-} }
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #000000; --card: #1C1C1E; --thumb: #5F5F65; --sheet: #1C1C1E; --raised: #2C2C2E;
-  --ink: #FFFFFF; --ink2: #A1A1A8; --ink3: #6C6C72;
-  --sep: rgba(120,120,128,.32); --fill: rgba(118,118,128,.24); --fill2: rgba(118,118,128,.4);
-  --tint: #FF6257; --tint-fill: #E03A2F; --tint-soft: rgba(255,98,87,.16);
-  --dine: #E03A2F; --deliv: #E89410; --ghost: #55555C;
-  --blue: #3B8DF0; --purple: #A065D9; --green: #30B65C; --grey: #7C7C84;
-  --up: #3DD068; --down: #FF7B72;
-  --glass: rgba(40,40,43,.72); --glass-line: rgba(255,255,255,.1);
-  --shadow: 0 8px 30px rgba(0,0,0,.5);
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #FAF4E8; --card: #FFFFFF; --thumb: #FFFFFF; --sheet: #FAF4E8; --raised: #FFFFFF;
+  --ink: #17100C; --ink2: #6E6055; --ink3: #A89A8B;
+  --sep: rgba(90,60,20,.17); --fill: rgba(140,100,40,.12); --fill2: rgba(140,100,40,.22);
+  --tint: #B8140C; --tint-fill: #C8140C; --tint-soft: rgba(240,168,24,.2);
+  --dine: #C8140C; --deliv: #E59A00; --sand: #8A7663; --ghost: #D8CBB8; --grey: #A3978A;
+  --up: #1A7F3C; --down: #B8140C;
+  --glass: rgba(255,252,246,.8); --glass-line: rgba(90,60,20,.1);
+  --shadow: 0 8px 30px rgba(60,35,0,.16), 0 1px 3px rgba(60,35,0,.08);
+}
+/* The tab bar stays black and gold in light mode too. */
+:root[data-theme="light"] #tabs {
+  --ink: #FFFAF2; --ink2: #B5A899; --tint: #F5B02E; --tint-soft: rgba(245,176,46,.15); --card: #120D0A;
+  --fill: rgba(226,190,140,.14); --sep: transparent; --glass: rgba(18,13,10,.9); --glass-line: rgba(245,190,90,.16);
+  color: var(--ink);
 }
 
 :root {
@@ -82,7 +80,7 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 
 /* ---------- Shell ---------- */
 #statusbar { display: none; }
-@media (display-mode: standalone) { #statusbar { display: block; position: fixed; inset: 0 0 auto; height: var(--st); background: #000; z-index: 30; } }
+@media (display-mode: standalone) { #statusbar { display: block; position: fixed; inset: 0 0 auto; height: var(--st); background: #0B0807; z-index: 30; } }
 #bar { position: fixed; inset: 0 0 auto; z-index: 20; padding-top: var(--st); background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); border-bottom: .5px solid var(--glass-line); text-align: center; font-weight: 600; opacity: 0; pointer-events: none; transition: opacity .2s; }
 #bar span { display: block; line-height: 44px; }
 #bar.on { opacity: 1; }
@@ -92,7 +90,7 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 .title { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 6px 4px 0; margin-bottom: -8px; }
 .title h1 { font-size: 34px; line-height: 41px; font-weight: 700; letter-spacing: -.022em; }
 .title .over { font-size: 13px; font-weight: 600; color: var(--ink2); line-height: 18px; }
-.avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--card); display: grid; place-items: center; box-shadow: 0 0 0 .5px var(--sep); flex: none; }
+.avatar { width: 44px; height: 44px; border-radius: 50%; background: #0B0807; display: grid; place-items: center; box-shadow: 0 0 0 1.5px #DFA01E; flex: none; }
 .avatar img { width: 34px; height: 34px; display: block; }
 .avatar:active { opacity: .6; }
 
@@ -157,6 +155,7 @@ button.row:active, a.row:active { background: var(--fill); }
 .row > svg.chev { width: 14px; height: 14px; stroke-width: 2.6; color: var(--ink3); margin-right: -4px; }
 .row.action { color: var(--tint); }
 .row.action .t { font-weight: 500; }
+.row.action.del { color: var(--down); }
 .row.center { justify-content: center; text-align: center; }
 .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; }
 .track { display: block; height: 6px; border-radius: 6px; background: var(--fill); overflow: hidden; margin-top: 6px; }
@@ -243,7 +242,7 @@ th { font-size: 13px; font-weight: 500; color: var(--ink2); }
 
 /* ---------- Planning ---------- */
 .cal { width: 46px; height: 50px; border-radius: 12px; background: var(--fill); display: flex; flex-direction: column; align-items: center; justify-content: center; flex: none; }
-.cal small { font-size: 11px; line-height: 13px; font-weight: 700; color: var(--tint); }
+.cal small { font-size: 11px; line-height: 13px; font-weight: 700; color: var(--down); }
 .cal b { font: 600 21px/24px var(--round); }
 .cal.clearbg { background: none; height: 40px; } .cal.clearbg svg.i { color: var(--tint); }
 .cal svg.i { color: var(--ink3); width: 22px; height: 22px; }
@@ -635,13 +634,13 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     let d = f(m[3], ap2) - f(m[1], ap1); if (d <= 0) d += 24; return d;
   };
   const shiftTime = (t) => String(t).replace('-', ' – ').replace(/(\d)(am|pm)/g, '$1 $2');
-  const roleName = (code) => (ROLES[code] ? ROLES[code][0] : code), roleCol = (code) => (ROLES[code] ? ROLES[code][1] : '#8a7468');
-  const roleChip = (code) => h('span.role', { title: roleName(code), style: bg(roleCol(code)) + ';color:' + (['#9a3b24', '#c25bd6', '#e5484d'].includes(roleCol(code)) ? '#fff' : '#1a0e0c') }, code === 'u' ? 'On' : roleName(code).split(/[ /]/)[0]);
+  const roleName = (code) => (ROLES[code] ? ROLES[code][0] : code), ROLE_COL = { g: '#F07818', m: '#F07818', f: '#F2C230', d: '#F6E3C0', c: '#D41A10', k: '#7E4526' }, roleCol = (code) => ROLE_COL[code] || '#9C8D7E';
+  const roleChip = (code) => h('span.role', { title: roleName(code), style: bg(roleCol(code)) + ';color:' + ('ck'.includes(code) ? '#fff' : '#1a0e0c') }, code === 'u' ? 'On' : roleName(code).split(/[ /]/)[0]);
 
   const EX = D.expenses || {}, EXC = EX.categories || {}, ITEM = {};
   Object.entries(EXC).forEach(([cat, c]) => Object.keys(c.items || {}).forEach((it) => { ITEM[it] = cat; }));
-  const CAT_COL = { Wages: '--blue', 'Meat & Poultry': '--dine', Dairy: '#4AA8D8', Produce: '--green', 'Pantry & Dry Goods': '--deliv', Drinks: '#20A7A0', 'Snacks & Confectionery': '--purple', 'Frozen & Bakery': '#6C6FE0', Packaging: '#D65A9B', Utilities: '#5E7F99', Uncategorized: '--grey', Other: '--grey' };
-  const catColor = (c) => CAT_COL[c] || (EXC[c] || {}).color || '--grey';
+  // Three groups, the same everywhere: wages red, stock gold, bills cream.
+  const catColor = (c) => (c === 'Wages' ? '--dine' : STOCK.includes(c) ? '--deliv' : '--sand');
   const catLabel = (c) => (c === 'Uncategorized' ? 'Other' : c);
   const STOCK = ['Meat & Poultry', 'Dairy', 'Produce', 'Pantry & Dry Goods', 'Drinks', 'Snacks & Confectionery', 'Frozen & Bakery', 'Packaging'];
   let SCANNED = [];
@@ -669,13 +668,11 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
       Object.entries(no(d).ch || {}).forEach(([k, [v, n]]) => { if (!SHOP.includes(k)) add(k === 'Delivery' ? 'Next Order delivery' : k, v, n); });
       const pay = ab(d).pay || {}; if (pay.DoorDash) add('DoorDash (paid on Abacus)', pay.DoorDash, 0); if (pay['Uber Eats']) add('Uber Eats (paid on Abacus)', pay['Uber Eats'], 0);
     });
-    const c = { DoorDash: '--deliv', 'Uber Eats': '--green', 'DoorDash (paid on Abacus)': '--deliv', 'Uber Eats (paid on Abacus)': '--green' };
-    return Object.values(m).filter((x) => x.v > 0).sort((a, b) => b.v - a.v).map((x) => Object.assign(x, { color: c[x.name] || '--grey' }));
+    return Object.values(m).filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
   }
   function chTotals(days) {
     const m = {}; days.forEach((d) => Object.entries(no(d).ch || {}).forEach(([k, [v, n]]) => { m[k] = m[k] || { name: k, v: 0, n: 0 }; m[k].v += v; m[k].n += n; }));
-    const c = { DoorDash: '--deliv', 'Uber Eats': '--green', 'Walk-in': '--dine', Pickup: '--blue', 'Dine-in': '--purple' };
-    return Object.values(m).filter((x) => x.v > 0).sort((a, b) => b.v - a.v).map((x) => Object.assign(x, { color: c[x.name] || '--grey' }));
+    return Object.values(m).filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
   }
   const payTotals = (days, src) => { const m = {}; days.forEach((d) => Object.entries(src(d).pay || {}).forEach(([k, v]) => { m[k] = (m[k] || 0) + v; })); return Object.entries(m).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([name, v]) => ({ name, v })); };
 
@@ -1030,7 +1027,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
       out.push(h('div.cols',
         !items.length ? sec('Top items', list(h('div.empty', 'Abacus item lists haven’t been added for these weeks.'), lastItems ? action('Show the week of ' + fmtDay(lastItems, DMY), () => { state.week = lastItems; render(); }) : null)) : null,
         !items.length ? null : sec('Top items', topBox, { right: pick([['v', 'By sales'], ['q', 'By number sold']], state.topBy || 'v', (v) => { state.topBy = v; render(); }, 'Sort top items', null, 'tinted') }),
-        !items.length ? null : sec('Categories', ranked('cats', [...cats.values()].filter((x) => x.v > 0).sort((a, b) => b.v - a.v), '--blue', sold, 8)),
+        !items.length ? null : sec('Categories', ranked('cats', [...cats.values()].filter((x) => x.v > 0).sort((a, b) => b.v - a.v), '--deliv', sold, 8)),
         first < 0 ? null : sec('Busiest hours', h('div.card', chart(clockwise.slice(first, last + 1), { title: 'Average sales by hour', peak: true, series: [{ key: 'v', name: 'Average', color: S.color }], label: (r) => hourName(r.hr), head: (r) => hourName(r.hr) + ' – ' + hourName(r.hr + 1) }),
           h('div', h('div.split', { role: 'img', 'aria-label': 'Day ' + pct(de.d / dt) + ', evening ' + pct(de.e / dt) }, de.d > 0 ? h('b', { style: 'flex:' + de.d / dt + ';' + bg('--deliv') }) : null, h('b', { style: 'flex:' + de.e / dt + ';' + bg('--dine') }))),
           stats(stat('Day', money(de.d), pct(de.d / dt), '--deliv'), stat('Evening', money(de.e), pct(de.e / dt), '--dine'))), { foot: 'Bars are the average for each day open. Day is ' + hourName(DAY_START) + ' to ' + hourName(DAY_END) + '; evening is the rest, including after midnight. In-store Abacus sales only.' }),
@@ -1044,7 +1041,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
         sec('Menu categories', ranked('ncat', catTotals(P.days), S.color, (r) => count(r.q) + ' sold', 8), { foot: 'Next Order reports sales by category, not by single item.' }),
         weekday,
         sec('Order type', ranked('chan', chTotals(P.days), S.color, (r) => plural(r.n, 'order')), { foot: 'Walk-in, pickup and dine-in are orders taken in the shop through Next Order.' }),
-        sec('How customers paid', ranked('npay', pays, '--blue', (r) => pct(r.v / pt)), { foot: 'Delivery app orders are paid through the app. Next Order has no hourly history, so busiest hours aren’t shown here.' })));
+        sec('How customers paid', ranked('npay', pays, '--deliv', (r) => pct(r.v / pt)), { foot: 'Delivery app orders are paid through the app. Next Order has no hourly history, so busiest hours aren’t shown here.' })));
     }
     out.push(h('p.foot', { style: 'font-size:13px;line-height:18px;color:var(--ink2);padding:0 16px' }, S.note));
     return out;
@@ -1058,11 +1055,11 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
       sec('DoorDash', list(row({ t: 'Sales', v: money2(r.ddSales) }), row({ t: 'Paid to you', v: money2(r.ddPay) }), row({ t: 'Kept', v: kept(r.ddPay, r.ddSales), strong: true }))),
       sec('Uber Eats', list(row({ t: 'Sales', v: money2(r.ueSales) }), row({ t: 'Offers and ads', v: money2(-r.ueMk) }), row({ t: 'Uber fees', v: money2(-r.ueFee) }), row({ t: 'Refunds and adjustments', v: money2(-r.ueAm) }), row({ t: 'Paid to you', v: money2(r.uePay) }), row({ t: 'Kept', v: kept(r.uePay, r.ueSales), strong: true })))] });
     const out = [sec('In your pocket', h('div.card', fig('You kept', kept(pocket, spent), money(pocket) + ' of the ' + money(spent) + ' customers paid'),
-      h('div.split', { role: 'img', 'aria-label': 'Kept ' + kept(pocket, spent) }, h('b', { style: 'flex:' + pocket + ';' + bg('--green') }), h('b', { style: 'flex:' + Math.max(0, spent - pocket) + ';' + bg('--ghost') })),
+      h('div.split', { role: 'img', 'aria-label': 'Kept ' + kept(pocket, spent) }, h('b', { style: 'flex:' + pocket + ';' + bg('--deliv') }), h('b', { style: 'flex:' + Math.max(0, spent - pocket) + ';' + bg('--ghost') })),
       stats(stat('To the apps', money(spent - pocket)), stat('DoorDash', kept(T('ddPay'), T('ddSales')), 'kept'), stat('Uber Eats', kept(T('uePay'), T('ueSales')), 'kept')),
-      rows.length > 1 ? chart(rows, { title: 'Kept and taken each week', series: [{ key: 'pocket', name: 'In your pocket', color: '--green' }, { key: 'taken', name: 'Taken by the apps', color: '--ghost' }], label: (r) => fmtDay(r.w), head: (r) => 'Week of ' + fmtDay(r.w, DMY), extra: (r) => [['Customers paid', money2(r.spent)], ['Kept', kept(r.pocket, r.spent)]] }) : null,
-      legend(['--green', 'In your pocket'], ['--ghost', 'Taken by the apps'])), { foot: 'Counts weeks with payouts loaded. DoorDash figures come from its weekly payout emails and can include adjustments from earlier weeks. Uber Eats figures come from Uber Eats Manager. Payouts are matched to the nearest Monday to Sunday week.' })];
-    const uber = ranked('uber', [{ name: 'In your pocket', v: T('uePay'), color: '--green' }, { name: 'Uber fees (30%)', v: T('ueFee'), color: '--dine' }, { name: 'Offers and ads', v: T('ueMk'), color: '--deliv' }, { name: 'Refunds and adjustments', v: T('ueAm'), color: '--grey' }].filter((x) => x.v > 0), '--blue', (r) => pct(r.v / us));
+      rows.length > 1 ? chart(rows, { title: 'Kept and taken each week', series: [{ key: 'pocket', name: 'In your pocket', color: '--deliv' }, { key: 'taken', name: 'Taken by the apps', color: '--ghost' }], label: (r) => fmtDay(r.w), head: (r) => 'Week of ' + fmtDay(r.w, DMY), extra: (r) => [['Customers paid', money2(r.spent)], ['Kept', kept(r.pocket, r.spent)]] }) : null,
+      legend(['--deliv', 'In your pocket'], ['--ghost', 'Taken by the apps'])), { foot: 'Counts weeks with payouts loaded. DoorDash figures come from its weekly payout emails and can include adjustments from earlier weeks. Uber Eats figures come from Uber Eats Manager. Payouts are matched to the nearest Monday to Sunday week.' })];
+    const uber = ranked('uber', [{ name: 'In your pocket', v: T('uePay'), color: '--deliv' }, { name: 'Uber fees (30%)', v: T('ueFee'), color: '--dine' }, { name: 'Offers and ads', v: T('ueMk'), color: '--sand' }, { name: 'Refunds and adjustments', v: T('ueAm'), color: '--grey' }].filter((x) => x.v > 0), '--deliv', (r) => pct(r.v / us));
     out.push(h('div.cols', sec('Where Uber Eats money went', uber, { foot: 'DoorDash only emails a total, so it can’t be split like this.' }),
       sec('Payouts by week', longList('payw', rows.slice().reverse().map((r) => row({ t: 'Week of ' + fmtDay(r.w), s: money(r.spent) + ' paid by customers', v: money(r.pocket), vs: 'Kept ' + kept(r.pocket, r.spent), go: () => detail(r) })), 5))));
     const y = D.payouts && D.payouts.uber12;
@@ -1075,7 +1072,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   }
 
   // ---------- Costs ----------
-  const GROUPS = [{ key: 'w', name: 'Wages', color: '--blue' }, { key: 's', name: 'Stock', color: '--deliv' }, { key: 'o', name: 'Bills and other', color: '--purple' }];
+  const GROUPS = [{ key: 'w', name: 'Wages', color: '--dine' }, { key: 's', name: 'Stock', color: '--deliv' }, { key: 'o', name: 'Bills and other', color: '--sand' }];
   const entryRow = (e, go) => row({ dot: catColor(catOf(e)), t: e.item || catLabel(catOf(e)), s: [fmtDay(e.date, WDM), e.qty, e.supplier].filter(Boolean).join(' · '), v: money2(Number(e.amount) || 0), go });
   function viewCosts() {
     const m = state.coWeek, days = daysOf(m, 7), S = salesOf(days), C = costsOf(m), plan = rosterAt(m), done = complete(m);
@@ -1091,10 +1088,11 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
       const c = costsOf(w), by = {}; c.ex.forEach((e) => { by[e.cat] = (by[e.cat] || 0) + e.amount; });
       return { w, by, w$: c.wages, total: c.total, sales: salesOf(daysOf(w, 7)), s: sum(c.ex.filter((e) => STOCK.includes(e.cat)), (e) => e.amount), o: sum(c.ex.filter((e) => !STOCK.includes(e.cat)), (e) => e.amount) };
     });
+    const now = rows[rows.length - 1], parts = [[GROUPS[0], now.w$], [GROUPS[1], now.s], [GROUPS[2], now.o]].filter(([, v]) => v > 0);
     out.push(h('div.card', fig('Total costs', money(C.total), S ? pct(C.total / S) + ' of ' + money(S) + ' in sales' : done ? 'No sales this week' : 'No sales in yet for this week'),
-      h('div.split', { role: 'img', 'aria-label': cl.map((c) => c.name + ' ' + pct(c.v / C.total)).join(', ') }, cl.map((c) => h('b', { style: 'flex:' + c.v / C.total + ';' + bg(c.color) }))),
+      h('div.split', { role: 'img', 'aria-label': parts.map(([g, v]) => g.name + ' ' + pct(v / C.total)).join(', ') }, parts.map(([g, v]) => h('b', { style: 'flex:' + v / C.total + ';' + bg(g.color) }))), legend(...parts.map(([g]) => [g.color, g.name])),
       stats(stat('Wages', money(C.wages)), stat('Other costs', money(C.other)), stat('Left over', S ? money(S - C.total) : '—'))), pend);
-    const box = h('div'), draw = () => box.replaceChildren(ranked('brk' + state.breakdown, state.breakdown === 'cat' ? cl : byV(items), '--blue', (r) => pct(r.v / C.total) + ' of costs', state.breakdown === 'cat' ? 12 : 8)); draw();
+    const box = h('div'), draw = () => box.replaceChildren(ranked('brk' + state.breakdown, state.breakdown === 'cat' ? cl : byV(items), '--deliv', (r) => pct(r.v / C.total) + ' of costs', state.breakdown === 'cat' ? 12 : 8)); draw();
     out.push(h('div.cols',
       sec('Breakdown', box, { right: pick([['cat', 'By category'], ['item', 'By item']], state.breakdown, (v) => { state.breakdown = v; render(); }, 'Break down', null, 'tinted') }),
       sec('Week by week', h('div.card', chart(rows.map((r) => ({ week: r.w, by: r.by, w: r.w$, s: r.s, o: r.o, total: r.total, sales: r.sales })), { title: 'Costs by week', peak: true, series: GROUPS, label: (r) => fmtDay(r.week), head: (r) => 'Week of ' + fmtDay(r.week, DMY),
@@ -1114,14 +1112,14 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     R.shifts.forEach((s) => Object.values(s.staff).forEach((r) => r.forEach((c, k) => { if (c) { nS++; nH += hoursOf(s.times[k]); } })));
     out.push(h('div.card', h('div.days', { role: 'group', 'aria-label': 'Day' }, days.map((d, k) => h('button', { type: 'button', cls: d === t ? 'now' : '', 'aria-pressed': String(d === state.roDay), 'aria-label': fmtDay(d, { weekday: 'long', day: 'numeric', month: 'long' }), onclick: () => { state.roDay = d; render(); } }, WD[k], h('b', fmtDay(d, { day: 'numeric' }))))),
       R.shifts.map((s) => shiftBlock(s, i)), stats(stat('Wages this day', money(sum(R.shifts, (s) => s.cost[i]))), ...R.shifts.map((s) => stat(s.name, money(s.cost[i] || 0))))));
-    out.push(h('ul.legend', { style: 'padding:0 16px;margin-top:-12px' }, Object.values(ROLES).map(([n, c]) => h('li', dot(c), n))));
+    out.push(h('ul.legend', { style: 'padding:0 16px;margin-top:-12px' }, Object.entries(ROLES).filter(([k]) => k !== 'm').map(([k, [n]]) => h('li', dot(roleCol(k)), k === 'g' && ROLES.m ? 'Main cook' : n))));
     const grids = R.shifts.map((s) => sec(s.name, h('div.list.scroll', { tabIndex: 0, role: 'region', 'aria-label': s.name + ' roster' }, h('table.ro', h('thead', h('tr', h('th', 'Name'), days.map((d, k) => h('th', { cls: d === t ? 'now' : '' }, WD[k] + ' ' + fmtDay(d, { day: 'numeric' }))), h('th', 'Cost'))),
       h('tbody', Object.entries(s.staff).map(([n, r]) => { const pc = (s.personCost || {})[n]; return h('tr', { cls: r.some(Boolean) ? '' : 'off' }, h('td', n), r.map((c) => h('td', c ? roleChip(c) : '')), h('td', pc ? money(pc) : '—')); })),
       h('tfoot', h('tr', h('td', 'Times'), s.times.map((x) => h('td', x)), h('td')), h('tr', h('td', 'Cost'), s.cost.map((x) => h('td', money(x))), h('td', money(sum(s.cost, (v) => v)))))))));
     out.push(...grids);
     const people = new Map(); R.shifts.forEach((s, j) => Object.entries(s.staff).forEach(([n, r]) => { const p = people.get(n) || { n, k: R.shifts.map(() => 0), h: 0, c: 0 }; r.forEach((c, x) => { if (c) { p.k[j]++; p.h += hoursOf(s.times[x]); } }); p.c += (s.personCost || {})[n] || 0; people.set(n, p); }));
     const rows = days.map((d, k) => { const r = { d, wd: WD[k], sales: sp(d).dine + sp(d).del, w: sum(R.shifts, (s) => s.cost[k] || 0) }; R.shifts.forEach((s, j) => { r['s' + j] = s.cost[k] || 0; }); return r; });
-    const SC = ['--deliv', '--blue', '--purple'];
+    const SC = ['--deliv', '--dine', '--sand'];
     out.push(h('div.cols',
       sec('Wages', h('div.card', fig('Whole week', money(wages), plural(nS, 'shift') + ', ' + count(nH) + ' hours'), chart(rows, { title: 'Wages by day', peak: true, series: R.shifts.map((s, j) => ({ key: 's' + j, name: s.name, color: SC[j % 3] })), label: (r) => r.wd, head: (r) => fmtDay(r.d, { weekday: 'long', day: 'numeric', month: 'short' }), extra: (r) => [['Wages', money2(r.w)], ['Sales', r.d > through ? '—' : money2(r.sales)], ['Wages vs sales', r.d > through || !r.sales ? '—' : pct(r.w / r.sales)]] }), legend(...R.shifts.map((s, j) => [SC[j % 3], s.name])))),
       sec('Each person', list([...people.values()].filter((p) => p.h > 0).sort((a, b) => b.h - a.h).map((p) => row({ t: p.n, s: p.k.map((x, j) => (x ? x + ' ' + R.shifts[j].name.toLowerCase() : '')).filter(Boolean).join(', '), v: plural(p.h, 'hour'), vs: p.c ? money(p.c) : null }))))));
@@ -1238,7 +1236,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   function openCashEntry(kind, e) {
     let d; const w = TILL.waiting(e.id);
     d = sheet({ title: kind === 'count' ? 'Till count' : 'Cash out', body: [h('div.card', fig(kind === 'count' ? 'Counted' : 'Taken out', money2(e.amount), 'Signed by ' + e.person)), list(row({ t: 'Date', v: fmtDay(e.date, Object.assign({ weekday: 'short' }, DMY)) }), row({ t: 'Time', v: clock(e.time) }), e.note ? row({ t: 'Note', v: e.note, cls: 'wrapv' }) : null, w ? row({ t: 'Status', v: GH.token ? 'Waiting to send' : 'On this phone only' }) : null),
-      list(row({ t: 'Delete', plain: true, cls: 'action center', go: async () => { if (await ask('Delete this entry?', money2(e.amount) + ', signed by ' + e.person + '. This removes it for everyone.', 'Delete')) { d.shut(); saved(TILL.del(kind === 'count' ? 'counts' : 'outs', e.id, 'Remove till entry'), 'Deleted'); } } }))] });
+      list(row({ t: 'Delete', plain: true, cls: 'action center del', go: async () => { if (await ask('Delete this entry?', money2(e.amount) + ', signed by ' + e.person + '. This removes it for everyone.', 'Delete')) { d.shut(); saved(TILL.del(kind === 'count' ? 'counts' : 'outs', e.id, 'Remove till entry'), 'Deleted'); } } }))] });
   }
   function viewTill() {
     const c = lastCount(), t = today(), wk = weekOf(t), outs = TILL.get('outs'), since = tillSince(c), day = outs.filter((o) => o.date === t), week = outs.filter((o) => o.date >= wk);
@@ -1255,7 +1253,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   function openEvent(e) {
     const name = input({ placeholder: 'Valentine’s Day', value: e ? e.title : '', maxLength: 80, autocapitalize: 'words' }), day = when('Date', 'date', e ? e.date : '', true), notes = area('Notes: promos, menu, staff, anything to sort out', e ? e.notes : ''); let d;
     d = sheet({ title: e ? 'Edit event' : 'New event', tall: true, focus: e ? null : name, body: [list(field('Event', name), day.el), list(notes.el),
-      e ? list(row({ t: 'Remove event', plain: true, cls: 'action center', go: async () => { if (await ask('Remove ' + e.title + '?', 'Its date and notes go too.', 'Remove')) { d.shut(); saved(EVTS.del('entries', e.id, 'Remove event: ' + e.title), 'Removed'); } } })) : null], save: { text: e ? 'Save' : 'Add', go: () => {
+      e ? list(row({ t: 'Remove event', plain: true, cls: 'action center del', go: async () => { if (await ask('Remove ' + e.title + '?', 'Its date and notes go too.', 'Remove')) { d.shut(); saved(EVTS.del('entries', e.id, 'Remove event: ' + e.title), 'Removed'); } } })) : null], save: { text: e ? 'Save' : 'Add', go: () => {
       const title = name.value.trim(); if (!title) return 'Give the event a name.'; const v = { title, date: day.value || '', notes: notes.value };
       if (e) saved(EVTS.set('entries', e.id, v, 'Update event: ' + title), 'Saved'); else saved(EVTS.add('entries', Object.assign({ id: newId() }, v), 'Add event: ' + title), title + ' added');
     } } });
@@ -1319,8 +1317,8 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
       const st = !GH.token ? 'Not connected' : GH.bad ? 'Needs connecting' : busy ? 'Updating…' : w ? plural(w, 'change') + ' waiting' : fail ? 'No connection' : 'Up to date';
       box.replaceChildren(
         sec('This phone', list(row({ t: 'Sharing', v: st, soft: true }), !GH.token || GH.bad ? action('Connect this phone', () => { d.shut(); setTimeout(openConnect, slide + 60); }) : null, action('Check for updates', async (ev) => { const ok = await syncAll(true); toast(ok ? 'Up to date' : 'No connection. Try again soon.'); }), GH.token && !GH.bad ? row({ t: 'Change a code', go: openCodes }) : null,
-          GH.token ? row({ t: 'Disconnect this phone', plain: true, cls: 'action', go: async () => { if (await ask('Disconnect this phone?', w ? plural(w, 'change') + ' haven’t been sent yet. They’ll stay on this phone until you connect again.' : 'You’ll need your code to connect again.', 'Disconnect')) { disconnect(); toast('Disconnected'); } } }) : null)),
-        sec('Appearance', seg([['', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], ls.get('mgf-theme') || '', (v) => { if (v) { document.documentElement.dataset.theme = v; ls.set('mgf-theme', v); } else { delete document.documentElement.dataset.theme; ls.del('mgf-theme'); } render(); }, 'Appearance')),
+          GH.token ? row({ t: 'Disconnect this phone', plain: true, cls: 'action del', go: async () => { if (await ask('Disconnect this phone?', w ? plural(w, 'change') + ' haven’t been sent yet. They’ll stay on this phone until you connect again.' : 'You’ll need your code to connect again.', 'Disconnect')) { disconnect(); toast('Disconnected'); } } }) : null)),
+        sec('Appearance', seg([['dark', 'Black'], ['light', 'Light'], ['auto', 'Match phone']], ls.get('mgf-theme') || 'dark', (v) => { ls.set('mgf-theme', v); applyTheme(); render(); }, 'Appearance')),
         sec('Numbers', list(row({ t: 'Sales up to', v: fmtDay(through, Object.assign({ weekday: 'short' }, DMY)), soft: true }), row({ t: 'Roster from', v: RO.length ? fmtDay(RO[RO.length - 1].from, DMY) : '—', soft: true })), { foot: 'My Grill Friend, Morley. In-store sales come from Abacus; online and delivery orders come from Next Order.' }));
     };
     drawSettings(); d = sheet({ title: 'Settings', body: box, cancel: 'Done', onclose: () => { drawSettings = null; } });
