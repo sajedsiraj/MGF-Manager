@@ -1764,11 +1764,133 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
 
   // ---------- Planning: events to plan for, and menu changes you want to make ----------
   let planningSynced = false;
+  let addEventOpen = false;
+  let expandedEventIds = new Set();
+
+  function syncNote() {
+    return el('p', 'note', GH.token ? 'Synced with GitHub.' : 'Not connected — saved on this device only (connect on the Till tab to share this).');
+  }
+
+  function buildEventRow(e, isLast) {
+    const wrap = el('div');
+    wrap.style.padding = '10px 0';
+    if (!isLast) wrap.style.borderBottom = '1px solid var(--line)';
+    const open = expandedEventIds.has(e.id);
+
+    const summary = el('div', 'bar');
+    summary.style.gap = '10px';
+    summary.style.alignItems = 'flex-start';
+    summary.style.cursor = 'pointer';
+
+    const dot = el('span');
+    dot.style.cssText = 'display:inline-block;width:9px;height:9px;border-radius:50%;margin-top:7px;flex:0 0 auto;background:' + (e.date ? 'var(--gold)' : 'var(--muted)');
+
+    const info = el('div'); info.style.flex = '1'; info.style.minWidth = '0';
+    const titleRow = el('div'); titleRow.style.cssText = 'display:flex;align-items:baseline;gap:8px;flex-wrap:wrap';
+    titleRow.appendChild(el('span', null, e.title)).style.fontWeight = '700';
+    if (e.date) {
+      const pill = el('span', null, fmtDay(e.date, { day: 'numeric', month: 'short', year: 'numeric' }));
+      pill.style.cssText = 'font:600 12px var(--body);color:var(--gold)';
+      titleRow.appendChild(pill);
+    }
+    info.appendChild(titleRow);
+    if (e.notes && !open) {
+      const preview = el('p', 'note', e.notes);
+      preview.style.cssText = 'margin:2px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      info.appendChild(preview);
+    }
+
+    const chevron = el('span', null, open ? '▲' : '▼');
+    chevron.style.cssText = 'color:var(--muted);font-size:.7rem;flex:0 0 auto;margin-top:5px';
+
+    summary.append(dot, info, chevron);
+    summary.addEventListener('click', () => {
+      if (open) expandedEventIds.delete(e.id); else expandedEventIds.add(e.id);
+      renderPlanning();
+    });
+    wrap.appendChild(summary);
+
+    if (open) {
+      const form = el('div'); form.style.cssText = 'margin-top:10px;padding-left:19px;display:flex;flex-direction:column;gap:10px';
+
+      const row1 = el('div', 'bar');
+      const titleInp = document.createElement('input'); titleInp.type = 'text'; titleInp.value = e.title; titleInp.style.minWidth = '160px';
+      const dateInp = document.createElement('input'); dateInp.type = 'date'; dateInp.value = e.date || '';
+      row1.append(fieldLabel(titleInp, 'Event'), titleInp, fieldLabel(dateInp, 'Date'), dateInp);
+      form.appendChild(row1);
+
+      const row2 = el('div', 'bar');
+      const notesInp = document.createElement('textarea'); notesInp.placeholder = 'Notes — what needs planning, promo details, anything.'; notesInp.rows = 2; notesInp.style.flex = '1'; notesInp.style.minWidth = '220px'; notesInp.style.font = 'inherit'; notesInp.value = e.notes || '';
+      row2.append(fieldLabel(notesInp, 'Notes'), notesInp);
+      form.appendChild(row2);
+
+      const row3 = el('div', 'bar');
+      const saveBtn = el('button', 'chip', 'Save');
+      const delBtn = el('button', 'chip', 'Remove');
+      row3.append(saveBtn, delBtn);
+      form.appendChild(row3);
+
+      const statusEl = el('p', 'note'); form.appendChild(statusEl);
+
+      saveBtn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const title = titleInp.value.trim();
+        if (!title) { statusEl.textContent = 'Enter an event name.'; return; }
+        saveBtn.disabled = true;
+        statusEl.textContent = GH.token ? 'Saving to GitHub…' : 'Saving…';
+        const result = await evtMutate((data) => {
+          const found = data.entries.find((x) => x.id === e.id);
+          if (found) { found.title = title; found.date = dateInp.value || ''; found.notes = notesInp.value.trim(); }
+        }, 'Update event: ' + title);
+        saveBtn.disabled = false;
+        if (result.ok) { expandedEventIds.delete(e.id); renderPlanning(); }
+        else statusEl.textContent = (result.error && (result.error.status === 401 || result.error.status === 403)) ? 'GitHub token not accepted — reconnect on the Till tab.' : 'Could not save — check your connection and try again.';
+      });
+
+      delBtn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        delBtn.disabled = true;
+        await evtMutate((data) => { data.entries = data.entries.filter((x) => x.id !== e.id); }, 'Remove event: ' + e.title);
+        expandedEventIds.delete(e.id);
+        renderPlanning();
+      });
+
+      form.addEventListener('click', (ev) => ev.stopPropagation());
+      wrap.appendChild(form);
+    }
+
+    return wrap;
+  }
+
+  function buildEventsListCard() {
+    const c = card('Coming up', EVT_LIVE.length ? 'Tap an event to edit its date or notes, or remove it.' : null);
+    if (!EVT_LIVE.length) { c.appendChild(el('div', 'empty', 'Nothing added yet — add one below.')); return c; }
+    const dated = EVT_LIVE.filter((e) => e.date).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+    const undated = EVT_LIVE.filter((e) => !e.date);
+    const rows = dated.concat(undated);
+    rows.forEach((e, i) => {
+      if (i === dated.length && dated.length && undated.length) {
+        const divider = el('p', 'note', 'No date yet');
+        divider.style.cssText = 'margin:12px 0 2px;font-weight:700;text-transform:uppercase;font-size:.72rem;letter-spacing:.04em';
+        c.appendChild(divider);
+      }
+      c.appendChild(buildEventRow(e, i === rows.length - 1));
+    });
+    return c;
+  }
 
   function buildAddEventCard() {
-    const c = card('Add an event', 'Something to plan for — a holiday, a promo, an opening — with notes for whatever needs doing.');
-    const syncP = el('p', 'note', GH.token ? 'Synced with GitHub.' : 'Not connected — saved on this device only (connect on the Till tab to share this).');
-    c.appendChild(syncP);
+    const c = card('Add an event');
+    if (!addEventOpen) {
+      const openBtn = el('button', 'chip', '+ Add event');
+      openBtn.addEventListener('click', () => { addEventOpen = true; renderPlanning(); });
+      c.appendChild(openBtn);
+      return c;
+    }
+
+    const note = el('p', 'note', 'Something to plan for — a holiday, a promo, an opening — with notes for whatever needs doing.');
+    c.appendChild(note);
+    c.appendChild(syncNote());
 
     const row1 = el('div', 'bar');
     const titleInp = document.createElement('input'); titleInp.type = 'text'; titleInp.placeholder = "e.g. Valentine's Day"; titleInp.style.minWidth = '180px';
@@ -1783,10 +1905,13 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
 
     const row3 = el('div', 'bar');
     const saveBtn = el('button', 'chip', 'Add event');
-    row3.appendChild(saveBtn);
+    const cancelBtn = el('button', 'chip', 'Cancel');
+    row3.append(saveBtn, cancelBtn);
     c.appendChild(row3);
 
     const statusEl = el('p', 'note'); c.appendChild(statusEl);
+
+    cancelBtn.addEventListener('click', () => { addEventOpen = false; renderPlanning(); });
 
     saveBtn.addEventListener('click', async () => {
       const title = titleInp.value.trim();
@@ -1797,7 +1922,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
       const result = await evtMutate((data) => data.entries.push(entry), 'Add event: ' + title);
       saveBtn.disabled = false;
       if (result.ok) {
-        statusEl.textContent = 'Added — ' + title + (GH.token ? ' · shared on GitHub.' : '.');
+        addEventOpen = false;
         renderPlanning();
       } else {
         statusEl.textContent = (result.error && (result.error.status === 401 || result.error.status === 403)) ? 'GitHub token not accepted — reconnect on the Till tab.' : 'Could not save — check your connection and try again.';
@@ -1807,62 +1932,9 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     return c;
   }
 
-  function buildEventsListCard() {
-    const c = card('Coming up', EVT_LIVE.length ? "Edit an event's date or notes any time, or remove it." : null);
-    if (!EVT_LIVE.length) { c.appendChild(el('div', 'empty', 'Nothing added yet — add one below.')); return c; }
-    const sorted = EVT_LIVE.slice().sort((a, b) => (a.date || '9999-99-99') < (b.date || '9999-99-99') ? -1 : (a.date || '9999-99-99') > (b.date || '9999-99-99') ? 1 : 0);
-    sorted.forEach((e, i) => {
-      const wrap = el('div');
-      if (i > 0) { wrap.style.borderTop = '1px solid var(--line)'; wrap.style.marginTop = '12px'; wrap.style.paddingTop = '12px'; }
-
-      const row1 = el('div', 'bar');
-      const titleInp = document.createElement('input'); titleInp.type = 'text'; titleInp.value = e.title; titleInp.style.minWidth = '160px'; titleInp.style.fontWeight = '700';
-      const dateInp = document.createElement('input'); dateInp.type = 'date'; dateInp.value = e.date || '';
-      row1.append(fieldLabel(titleInp, 'Event'), titleInp, fieldLabel(dateInp, 'Date'), dateInp);
-      wrap.appendChild(row1);
-
-      const row2 = el('div', 'bar');
-      const notesInp = document.createElement('textarea'); notesInp.placeholder = 'Notes — what needs planning, promo details, anything.'; notesInp.rows = 2; notesInp.style.flex = '1'; notesInp.style.minWidth = '220px'; notesInp.style.font = 'inherit'; notesInp.value = e.notes || '';
-      row2.append(fieldLabel(notesInp, 'Notes'), notesInp);
-      wrap.appendChild(row2);
-
-      const row3 = el('div', 'bar');
-      const saveBtn = el('button', 'chip', 'Save');
-      const delBtn = el('button', 'chip', 'Remove');
-      row3.append(saveBtn, delBtn);
-      wrap.appendChild(row3);
-
-      const statusEl = el('p', 'note'); wrap.appendChild(statusEl);
-
-      saveBtn.addEventListener('click', async () => {
-        const title = titleInp.value.trim();
-        if (!title) { statusEl.textContent = 'Enter an event name.'; return; }
-        saveBtn.disabled = true;
-        statusEl.textContent = GH.token ? 'Saving to GitHub…' : 'Saving…';
-        const result = await evtMutate((data) => {
-          const found = data.entries.find((x) => x.id === e.id);
-          if (found) { found.title = title; found.date = dateInp.value || ''; found.notes = notesInp.value.trim(); }
-        }, 'Update event: ' + title);
-        saveBtn.disabled = false;
-        if (result.ok) { renderPlanning(); }
-        else statusEl.textContent = (result.error && (result.error.status === 401 || result.error.status === 403)) ? 'GitHub token not accepted — reconnect on the Till tab.' : 'Could not save — check your connection and try again.';
-      });
-
-      delBtn.addEventListener('click', async () => {
-        delBtn.disabled = true;
-        await evtMutate((data) => { data.entries = data.entries.filter((x) => x.id !== e.id); }, 'Remove event: ' + e.title);
-        renderPlanning();
-      });
-
-      c.appendChild(wrap);
-    });
-    return c;
-  }
-
   function buildMenuTodoCard() {
     const c = card('Menu updates', "Changes you want to make to the menu — add, remove, or reprice an item. Check it off once it's done.");
-    const syncP = el('p', 'note', GH.token ? 'Synced with GitHub.' : 'Not connected — saved on this device only (connect on the Till tab to share this).');
-    c.appendChild(syncP);
+    c.appendChild(syncNote());
 
     const row = el('div', 'bar');
     const textInp = document.createElement('input'); textInp.type = 'text'; textInp.placeholder = 'e.g. Add garlic bread to the menu'; textInp.style.flex = '1'; textInp.style.minWidth = '220px';
@@ -1887,9 +1959,11 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     textInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') addEntry(); });
 
     if (!MENU_LIVE.length) { c.appendChild(el('div', 'empty', 'Nothing on the list yet.')); return c; }
-    const list = el('div'); list.style.display = 'flex'; list.style.flexDirection = 'column'; list.style.gap = '6px'; list.style.marginTop = '6px';
-    MENU_LIVE.slice().sort((a, b) => (a.done === b.done) ? 0 : a.done ? 1 : -1).forEach((m) => {
-      const row2 = el('div', 'bar'); row2.style.gap = '8px';
+    const list = el('div'); list.style.cssText = 'display:flex;flex-direction:column;margin-top:8px';
+    const sorted = MENU_LIVE.slice().sort((a, b) => (a.done === b.done) ? 0 : a.done ? 1 : -1);
+    sorted.forEach((m, i) => {
+      const row2 = el('div', 'bar');
+      row2.style.cssText = 'gap:10px;padding:8px 0' + (i < sorted.length - 1 ? ';border-bottom:1px solid var(--line)' : '');
       const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!m.done;
       const label = el('span', null, m.text);
       if (m.done) { label.style.textDecoration = 'line-through'; label.style.opacity = '0.6'; }
@@ -1900,6 +1974,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
         renderPlanning();
       });
       const delBtn = el('button', 'chip', 'Remove');
+      delBtn.style.cssText = 'font-size:11px;padding:4px 10px';
       delBtn.addEventListener('click', async () => {
         delBtn.disabled = true;
         await menuMutate((data) => { data.entries = data.entries.filter((x) => x.id !== m.id); }, 'Remove menu to-do: ' + m.text);
