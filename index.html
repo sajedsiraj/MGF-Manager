@@ -1415,8 +1415,16 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     return { ok: false };
   }
   async function evtRefresh() {
-    if (!GH.token) return;
-    try { const { data } = await evtGetFile(); EVT_LIVE = data.entries; saveEvtLive(); } catch (e) {}
+    // Public repo, so this works even before connecting — everyone sees the same events.
+    try {
+      const { data } = await evtGetFile();
+      if (GH.token) { EVT_LIVE = data.entries; }
+      else {
+        const remoteIds = new Set(data.entries.map((x) => x.id));
+        EVT_LIVE = data.entries.concat(EVT_LIVE.filter((x) => !remoteIds.has(x.id)));
+      }
+      saveEvtLive();
+    } catch (e) {}
   }
 
   const MENU_PATH = 'menu-todo.json';
@@ -1467,8 +1475,16 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     return { ok: false };
   }
   async function menuRefresh() {
-    if (!GH.token) return;
-    try { const { data } = await menuGetFile(); MENU_LIVE = data.entries; saveMenuLive(); } catch (e) {}
+    // Public repo, so this works even before connecting — everyone sees the same list.
+    try {
+      const { data } = await menuGetFile();
+      if (GH.token) { MENU_LIVE = data.entries; }
+      else {
+        const remoteIds = new Set(data.entries.map((x) => x.id));
+        MENU_LIVE = data.entries.concat(MENU_LIVE.filter((x) => !remoteIds.has(x.id)));
+      }
+      saveMenuLive();
+    } catch (e) {}
   }
 
   const nowHHMM = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
@@ -1901,7 +1917,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     body.appendChild(buildEventsListCard());
     body.appendChild(buildAddEventCard());
     body.appendChild(buildMenuTodoCard());
-    if (!planningSynced && GH.token) {
+    if (!planningSynced) {
       planningSynced = true;
       Promise.all([evtRefresh(), menuRefresh()]).then(() => { if (state.tab === 'planning') renderPlanning(); });
     }
