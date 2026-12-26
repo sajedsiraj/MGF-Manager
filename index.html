@@ -1792,25 +1792,53 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
   }
 
   function buildEventsListCard() {
-    const c = card('Coming up');
-    if (!EVT_LIVE.length) { c.appendChild(el('div', 'empty', 'Nothing added yet — add one above.')); return c; }
+    const c = card('Coming up', EVT_LIVE.length ? "Edit an event's date or notes any time, or remove it." : null);
+    if (!EVT_LIVE.length) { c.appendChild(el('div', 'empty', 'Nothing added yet — add one below.')); return c; }
     const sorted = EVT_LIVE.slice().sort((a, b) => (a.date || '9999-99-99') < (b.date || '9999-99-99') ? -1 : (a.date || '9999-99-99') > (b.date || '9999-99-99') ? 1 : 0);
-    sorted.forEach((e) => {
-      const row = el('div', 'bar'); row.style.alignItems = 'flex-start';
-      const info = el('div'); info.style.flex = '1';
-      const head = el('div', null, e.title + (e.date ? ' — ' + fmtDay(e.date, { day: 'numeric', month: 'short', year: 'numeric' }) : ''));
-      head.style.fontWeight = '700';
-      info.appendChild(head);
-      if (e.notes) { const n = el('p', 'note', e.notes); n.style.margin = '4px 0 0'; n.style.whiteSpace = 'pre-wrap'; info.appendChild(n); }
-      row.appendChild(info);
+    sorted.forEach((e, i) => {
+      const wrap = el('div');
+      if (i > 0) { wrap.style.borderTop = '1px solid var(--line)'; wrap.style.marginTop = '12px'; wrap.style.paddingTop = '12px'; }
+
+      const row1 = el('div', 'bar');
+      const titleInp = document.createElement('input'); titleInp.type = 'text'; titleInp.value = e.title; titleInp.style.minWidth = '160px'; titleInp.style.fontWeight = '700';
+      const dateInp = document.createElement('input'); dateInp.type = 'date'; dateInp.value = e.date || '';
+      row1.append(fieldLabel(titleInp, 'Event'), titleInp, fieldLabel(dateInp, 'Date'), dateInp);
+      wrap.appendChild(row1);
+
+      const row2 = el('div', 'bar');
+      const notesInp = document.createElement('textarea'); notesInp.placeholder = 'Notes — what needs planning, promo details, anything.'; notesInp.rows = 2; notesInp.style.flex = '1'; notesInp.style.minWidth = '220px'; notesInp.style.font = 'inherit'; notesInp.value = e.notes || '';
+      row2.append(fieldLabel(notesInp, 'Notes'), notesInp);
+      wrap.appendChild(row2);
+
+      const row3 = el('div', 'bar');
+      const saveBtn = el('button', 'chip', 'Save');
       const delBtn = el('button', 'chip', 'Remove');
+      row3.append(saveBtn, delBtn);
+      wrap.appendChild(row3);
+
+      const statusEl = el('p', 'note'); wrap.appendChild(statusEl);
+
+      saveBtn.addEventListener('click', async () => {
+        const title = titleInp.value.trim();
+        if (!title) { statusEl.textContent = 'Enter an event name.'; return; }
+        saveBtn.disabled = true;
+        statusEl.textContent = GH.token ? 'Saving to GitHub…' : 'Saving…';
+        const result = await evtMutate((data) => {
+          const found = data.entries.find((x) => x.id === e.id);
+          if (found) { found.title = title; found.date = dateInp.value || ''; found.notes = notesInp.value.trim(); }
+        }, 'Update event: ' + title);
+        saveBtn.disabled = false;
+        if (result.ok) { renderPlanning(); }
+        else statusEl.textContent = (result.error && (result.error.status === 401 || result.error.status === 403)) ? 'GitHub token not accepted — reconnect on the Till tab.' : 'Could not save — check your connection and try again.';
+      });
+
       delBtn.addEventListener('click', async () => {
         delBtn.disabled = true;
         await evtMutate((data) => { data.entries = data.entries.filter((x) => x.id !== e.id); }, 'Remove event: ' + e.title);
         renderPlanning();
       });
-      row.appendChild(delBtn);
-      c.appendChild(row);
+
+      c.appendChild(wrap);
     });
     return c;
   }
@@ -1870,8 +1898,8 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
 
   function renderPlanning() {
     const body = $('#planningBody'); body.replaceChildren();
-    body.appendChild(buildAddEventCard());
     body.appendChild(buildEventsListCard());
+    body.appendChild(buildAddEventCard());
     body.appendChild(buildMenuTodoCard());
     if (!planningSynced && GH.token) {
       planningSynced = true;
