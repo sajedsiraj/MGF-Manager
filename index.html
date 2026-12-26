@@ -52,9 +52,14 @@ main .wrap { padding-block: 24px 40px; display: flex; flex-direction: column; ga
 .bar label { font-family: var(--display); font-weight: 800; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
 select { font: 600 14px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; max-width: 100%; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { font: 600 13px var(--body); color: var(--ink); background: var(--chip); border: 1px solid transparent; border-radius: 999px; padding: 6px 13px; cursor: pointer; }
+.chip { font: 600 13px var(--body); color: var(--ink); background: var(--chip); border: 1px solid transparent; border-radius: 999px; padding: 6px 13px; cursor: pointer; transition: border-color .12s, background .12s, filter .12s; }
 .chip[aria-pressed="true"] { background: var(--maroon); color: #fff; }
 .chip:hover { border-color: var(--maroon); }
+.chip:disabled { opacity: .5; cursor: default; pointer-events: none; }
+.chip.primary { background: var(--gold); color: #1c1110; }
+.chip.primary:hover { border-color: var(--gold); filter: brightness(1.08); }
+.chip.danger { background: transparent; border-color: var(--line); color: var(--down); }
+.chip.danger:hover { border-color: var(--down); background: rgba(255,138,128,.1); }
 
 .sect { display: flex; flex-direction: column; gap: 4px; }
 .sect h2 { font-family: var(--display); font-weight: 900; font-size: 22px; text-transform: uppercase; color: var(--head); margin: 0; line-height: 1.05; text-wrap: balance; }
@@ -109,7 +114,10 @@ tr.total td { font-weight: 700; border-top: 2px solid var(--line); }
 .pill { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .pill b { font-family: var(--display); font-weight: 800; font-size: 17px; color: var(--ink); }
 .pill b.up { color: var(--up); } .pill b.down { color: var(--down); }
-input[type="date"], input[type="time"], input[type="text"], input[type="number"] { font: 600 14px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; min-width: 0; }
+input[type="date"], input[type="time"], input[type="text"], input[type="number"], textarea { font: 600 14px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; min-width: 0; transition: border-color .12s; }
+textarea { resize: vertical; line-height: 1.4; }
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; border-color: var(--gold); }
+input[type="checkbox"] { accent-color: var(--gold); width: 17px; height: 17px; flex: none; cursor: pointer; }
 .bar label[for] { display: inline-flex; align-items: center; }
 .tillBadge { display: inline-block; font-family: var(--display); font-weight: 800; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; padding: 3px 8px; border-radius: 5px; background: var(--chip); }
 .tillBadge.in { color: var(--gold); } .tillBadge.out { color: var(--down); }
@@ -852,7 +860,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     input.style.cssText = 'font:600 14px var(--body);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 9px;min-width:160px';
     row.appendChild(input);
     row.appendChild(el('span', 'note', money2(Number(it.amount)) + (it.qty ? ' · ' + it.qty : '')));
-    const saveBtn = el('button', 'chip', 'Save'); row.appendChild(saveBtn);
+    const saveBtn = el('button', 'chip primary', 'Save'); row.appendChild(saveBtn);
     const skipBtn = el('button', 'chip', 'Discard'); row.appendChild(skipBtn);
     saveBtn.addEventListener('click', async () => {
       saveBtn.disabled = true; skipBtn.disabled = true;
@@ -965,7 +973,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     c.appendChild(row2);
 
     const row3 = el('div', 'bar');
-    const saveBtn = el('button', 'chip', 'Add item');
+    const saveBtn = el('button', 'chip primary', 'Add item');
     row3.appendChild(saveBtn);
     c.appendChild(row3);
 
@@ -1057,7 +1065,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     const span = fmtDay(m, { day: 'numeric', month: 'short' }) + ' – ' + fmtDay(addDays(m, 6), { day: 'numeric', month: 'short', year: 'numeric' });
     $('#roTitle').textContent = 'Costs · ' + span;
     const scanBar = el('div', 'bar'); scanBar.style.marginTop = '-6px';
-    const scanBtn = el('button', 'chip'); scanBtn.textContent = '📷 Scan receipt or card summary';
+    const scanBtn = el('button', 'chip primary'); scanBtn.textContent = '📷 Scan receipt or card summary';
     const scanInput = document.createElement('input'); scanInput.type = 'file'; scanInput.accept = 'image/*'; scanInput.capture = 'environment'; scanInput.hidden = true;
     const scanStatus = el('span', 'note');
     const scanReview = el('div');
@@ -1525,7 +1533,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
         const row = el('div', 'bar');
         const refreshBtn = el('button', 'chip', 'Check for updates');
         refreshBtn.addEventListener('click', () => ghRefresh());
-        const disconnectBtn = el('button', 'chip', 'Disconnect this device');
+        const disconnectBtn = el('button', 'chip danger', 'Disconnect this device');
         disconnectBtn.addEventListener('click', () => {
           GH.token = ''; GH.sha = null; GH.synced = false;
           try { localStorage.removeItem('mgf-gh-token'); } catch (e) {}
@@ -1542,7 +1550,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
         TILL_PEOPLE.forEach((n) => nameSel.appendChild(new Option(n, n)));
         const pin1 = document.createElement('input'); pin1.type = 'tel'; pin1.inputMode = 'numeric'; pin1.placeholder = 'New code'; pin1.style.width = '7em';
         const pin2 = document.createElement('input'); pin2.type = 'tel'; pin2.inputMode = 'numeric'; pin2.placeholder = 'Confirm code'; pin2.style.width = '8em';
-        const setPinBtn = el('button', 'chip', 'Set code');
+        const setPinBtn = el('button', 'chip primary', 'Set code');
         pinRow.append(fieldLabel(nameSel, 'Person'), nameSel, pin1, pin2, setPinBtn);
         body.appendChild(pinRow);
         const pinMsg = el('p', 'note'); body.appendChild(pinMsg);
@@ -1570,7 +1578,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
         nameSel.appendChild(new Option('Who are you?', ''));
         authEntries.forEach((u) => nameSel.appendChild(new Option(u.name, u.name)));
         const pinInp = document.createElement('input'); pinInp.type = 'tel'; pinInp.inputMode = 'numeric'; pinInp.placeholder = 'Your code'; pinInp.style.width = '7em';
-        const unlockBtn = el('button', 'chip', 'Unlock');
+        const unlockBtn = el('button', 'chip primary', 'Unlock');
         row.append(nameSel, pinInp, unlockBtn);
         body.appendChild(row);
         const msg = el('p', 'note'); body.appendChild(msg);
@@ -1600,7 +1608,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
       } else {
         const row = el('div', 'bar');
         const tokenInp = document.createElement('input'); tokenInp.type = 'password'; tokenInp.placeholder = 'Paste GitHub token'; tokenInp.style.minWidth = '220px'; tokenInp.autocomplete = 'off';
-        const connectBtn = el('button', 'chip', 'Connect');
+        const connectBtn = el('button', 'chip primary', 'Connect');
         row.append(tokenInp, connectBtn);
         body.appendChild(row);
         const msg = el('p', 'note'); body.appendChild(msg);
@@ -1669,7 +1677,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     const row3 = el('div', 'bar');
     const noteInp = document.createElement('input'); noteInp.type = 'text'; noteInp.placeholder = kind === 'count' ? 'Note (optional)' : 'Reason (optional) — e.g. bank drop, change made up';
     noteInp.style.flex = '1'; noteInp.style.minWidth = '180px';
-    const saveBtn = el('button', 'chip', 'Sign & save');
+    const saveBtn = el('button', 'chip primary', 'Sign & save');
     row3.append(noteInp, saveBtn);
     c.appendChild(row3);
 
@@ -1732,7 +1740,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
       tr.appendChild(el('td', null, money2(e.amount)));
       tr.appendChild(el('td', null, e.person || ''));
       tr.appendChild(el('td', null, e.note || ''));
-      const tdDel = el('td'); const delBtn = el('button', 'chip', '✕'); delBtn.title = 'Delete this entry'; delBtn.setAttribute('aria-label', 'Delete this entry');
+      const tdDel = el('td'); const delBtn = el('button', 'chip danger', '✕'); delBtn.title = 'Delete this entry'; delBtn.setAttribute('aria-label', 'Delete this entry');
       delBtn.addEventListener('click', () => removeTillEntry(e.kind, e.id));
       tdDel.appendChild(delBtn); tr.appendChild(tdDel);
       tb.appendChild(tr);
@@ -1825,8 +1833,8 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
       form.appendChild(row2);
 
       const row3 = el('div', 'bar');
-      const saveBtn = el('button', 'chip', 'Save');
-      const delBtn = el('button', 'chip', 'Remove');
+      const saveBtn = el('button', 'chip primary', 'Save');
+      const delBtn = el('button', 'chip danger', 'Remove');
       row3.append(saveBtn, delBtn);
       form.appendChild(row3);
 
@@ -1882,7 +1890,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
   function buildAddEventCard() {
     const c = card('Add an event');
     if (!addEventOpen) {
-      const openBtn = el('button', 'chip', '+ Add event');
+      const openBtn = el('button', 'chip primary', '+ Add event');
       openBtn.addEventListener('click', () => { addEventOpen = true; renderPlanning(); });
       c.appendChild(openBtn);
       return c;
@@ -1904,7 +1912,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     c.appendChild(row2);
 
     const row3 = el('div', 'bar');
-    const saveBtn = el('button', 'chip', 'Add event');
+    const saveBtn = el('button', 'chip primary', 'Add event');
     const cancelBtn = el('button', 'chip', 'Cancel');
     row3.append(saveBtn, cancelBtn);
     c.appendChild(row3);
@@ -1938,7 +1946,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
 
     const row = el('div', 'bar');
     const textInp = document.createElement('input'); textInp.type = 'text'; textInp.placeholder = 'e.g. Add garlic bread to the menu'; textInp.style.flex = '1'; textInp.style.minWidth = '220px';
-    const addBtn = el('button', 'chip', 'Add');
+    const addBtn = el('button', 'chip primary', 'Add');
     row.append(fieldLabel(textInp, 'Change'), textInp, addBtn);
     c.appendChild(row);
 
@@ -1973,7 +1981,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
         await menuMutate((data) => { const found = data.entries.find((x) => x.id === m.id); if (found) found.done = cb.checked; }, (cb.checked ? 'Done: ' : 'Reopen: ') + m.text);
         renderPlanning();
       });
-      const delBtn = el('button', 'chip', 'Remove');
+      const delBtn = el('button', 'chip danger', 'Remove');
       delBtn.style.cssText = 'font-size:11px;padding:4px 10px';
       delBtn.addEventListener('click', async () => {
         delBtn.disabled = true;
