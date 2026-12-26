@@ -631,7 +631,9 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   function disconnect() { GH.token = ''; GH.bad = false; ls.del('mgf-gh-token'); changed(); statusChanged(); }
 
   // ---------- Costs and roster ----------
-  const RD = D.roster || {}, ROLES = RD.roles || {}, RO = (RD.rosters || []).slice().sort((a, b) => (a.from < b.from ? -1 : 1));
+  // Off until real hours go in: the planned roster isn't close to who actually works, so it and its wages stay hidden.
+  const ROSTER_ON = false, LEFT = ROSTER_ON ? 'Left over' : 'Left before wages';
+  const RD = D.roster || {}, ROLES = RD.roles || {}, RO = (ROSTER_ON ? RD.rosters || [] : []).slice().sort((a, b) => (a.from < b.from ? -1 : 1));
   // A roster applies from its Monday until a newer one starts.
   // Morning shifts are on the roster but the shop only opens at night for now. They count from the day mornings open.
   const morningsFrom = () => (EVTS.get('settings').find((x) => x.id === 'mornings') || {}).date || '';
@@ -889,7 +891,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   }
 
   // ---------- Where things are ----------
-  const TABS = [['today', 'Today', 'home', ['today']], ['sales', 'Sales', 'sales', ['week', 'abacus', 'nextorder']], ['costs', 'Costs', 'costs', ['roster', 'shifts', 'items']], ['till', 'Till', 'till', ['till']], ['planning', 'Planning', 'cal', ['planning']]];
+  const TABS = [['today', 'Today', 'home', ['today']], ['sales', 'Sales', 'sales', ['week', 'abacus', 'nextorder']], ['costs', 'Costs', 'costs', ROSTER_ON ? ['roster', 'shifts', 'items'] : ['roster', 'items']], ['till', 'Till', 'till', ['till']], ['planning', 'Planning', 'cal', ['planning']]];
   const SUBS = { week: 'Total', abacus: 'Dine in', nextorder: 'Deliveries', roster: 'Costs', shifts: 'Roster', items: 'Items' };
   const tabOf = (r) => TABS.find((t) => t[3].includes(r));
   const lastSub = { sales: 'week', costs: 'roster' }, scrolls = {};
@@ -980,7 +982,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     const dash = (v) => (v ? money(v) : '—'), W = CW.total, pW = CP.total;
     const cr = [['Total sales', T, P, money], ['Dine in', A, pA, money], ['Deliveries', N, pN, money], ['Orders', oA + oN, poA + poN, count], ['Per order', oA + oN ? T / (oA + oN) : 0, poA + poN ? P / (poA + poN) : 0, money2],
       ...(hoursIn && (de.d > 0 || dep.d > 0) ? [['Daytime', de.d, dep.d, money], ['Evening', T - de.d, P - dep.d, money]] : []), ['Best day', part ? '—' : bestDay(days), complete(cm) ? bestDay(prev) : '—']]; if (topItem(m) !== '—' || topItem(cm) !== '—') cr.push(['Top item in store', topItem(m), topItem(cm)]);
-    if (W || pW) cr.splice(5, 0, ['Wages', CW.wages, CP.wages, dash, 1], ['Other costs', CW.other, CP.other, dash, 1], ['Total costs', W, pW, dash, 1], ['Left over', W && !part ? T - W : 0, pW && complete(cm) ? P - pW : 0, dash]);
+    if (W || pW) cr.splice(5, 0, ...(ROSTER_ON ? [['Wages', CW.wages, CP.wages, dash, 1], ['Other costs', CW.other, CP.other, dash, 1]] : []), ['Total costs', W, pW, dash, 1], [ROSTER_ON ? LEFT : 'Before wages', W && !part ? T - W : 0, pW && complete(cm) ? P - pW : 0, dash]);
     const cmpT = h('table.cmp', h('thead', h('tr', h('th', h('span.vh', 'Measure')), h('th', weekSpan(m)), h('th', weekSpan(cm)), h('th', 'Change'))),
       h('tbody', cr.map(([n, a, b, g, inv]) => { const neg = g && a && b && (a < 0 || b < 0), c = odd || !g || !a || !b ? null : neg ? a - b : change(a, b), same = c != null && (neg ? Math.abs(c) < 1 : Math.abs(c) < .005), nw = g || n === 'Best day' ? 'nw' : ''; return h('tr', h('td', n), h('td', { cls: nw }, g ? g(a) : a), h('td', { cls: nw }, g ? g(b) : b), h('td.nw', c == null ? '' : same ? 'Same' : h('span', { cls: (c >= 0) !== !!inv ? 'up' : 'down' }, (c >= 0 ? '+' : '−') + (neg ? money(Math.abs(c)) : Math.abs(c * 100).toFixed(0) + '%')))); })));
 
@@ -992,7 +994,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     each.push(row({ t: part ? 'So far' : 'Whole week', tcls: 'strong', s: plural(oA + oN, 'order'), v: money2(T), strong: true, vs: money2(A) + ' + ' + money2(N) }));
     return top.concat(
       hero,
-      W && !part ? list(row({ t: 'Sales after costs', s: money(W) + ' in costs, ' + pct(W / T) + ' of sales', v: money(T - W), strong: true, go: () => { state.coWeek = m; goTo('roster'); } })) : null,
+      W && !part ? list(row({ t: ROSTER_ON ? 'Sales after costs' : 'Left before wages', s: money(W) + ' in costs, ' + pct(W / T) + ' of sales', v: money(T - W), strong: true, go: () => { state.coWeek = m; goTo('roster'); } })) : null,
       h('div.cols', sec('Highlights', list(hl)), sec('Compared', h('div.list.scroll', cmpT), { right: cmpPick, foot: odd ? 'Changes show once all the sales are in for both weeks.' : null })),
       trendSection(),
       sec('Each day', list(each), { foot: 'The second line is dine in plus deliveries. Sales include GST and are after discounts.' }));
@@ -1114,7 +1116,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   function viewCosts() {
     const m = state.coWeek, days = daysOf(m, 7), S = salesOf(days), C = costsOf(m), plan = rosterAt(m), done = complete(m);
     const out = [head('Costs'), subSeg('roster', 'Costs'), stepper(m, (v) => { state.coWeek = v; render(); }), scanBox()];
-    const pend = !C.r && plan ? h('p.foot', { style: 'font-size:13px;line-height:18px;color:var(--ink2);padding:0 16px;margin-top:-16px' }, 'Rostered wages of ' + money(wagesOf(plan)) + ' get added once this week’s sales are in.') : C.r && C.r.closed ? h('p.foot', { style: 'font-size:13px;line-height:18px;color:var(--ink2);padding:0 16px;margin-top:-16px' }, 'Wages are nights only, because mornings aren’t open yet.') : null;
+    const pend = !ROSTER_ON ? h('p.foot', { style: 'font-size:13px;line-height:18px;color:var(--ink2);padding:0 16px;margin-top:-16px' }, 'Wages aren’t counted yet. They’ll go in once the Time Squared hours are added.') : !C.r && plan ? h('p.foot', { style: 'font-size:13px;line-height:18px;color:var(--ink2);padding:0 16px;margin-top:-16px' }, 'Rostered wages of ' + money(wagesOf(plan)) + ' get added once this week’s sales are in.') : C.r && C.r.closed ? h('p.foot', { style: 'font-size:13px;line-height:18px;color:var(--ink2);padding:0 16px;margin-top:-16px' }, 'Wages are nights only, because mornings aren’t open yet.') : null;
     if (!C.total) { const fw = firstCostWeek(); out.push(empty('No costs for this week', fw && fw > m ? 'Costs start from the week of ' + fmtDay(fw, DMY) + '.' : 'Add one below, or on Items.'), pend, list(action('Add a cost', () => openItem(), 'plus'))); return out; }
 
     const cats = new Map(), items = new Map(), put = (mp, k, cat, v) => { const x = mp.get(k) || { name: k, v: 0, color: catColor(cat) }; x.v += v; mp.set(k, x); };
@@ -1128,15 +1130,15 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     const now = rows[rows.length - 1], parts = [[GROUPS[0], now.w$], [GROUPS[1], now.s], [GROUPS[2], now.o]].filter(([, v]) => v > 0);
     out.push(h('div.card', fig('Total costs', money(C.total), S && !done ? money(S) + ' in sales so far' : S ? pct(C.total / S) + ' of ' + money(S) + ' in sales' : done ? 'No sales this week' : 'No sales in yet for this week'),
       h('div.split', { role: 'img', 'aria-label': parts.map(([g, v]) => g.name + ' ' + pct(v / C.total)).join(', ') }, parts.map(([g, v]) => h('b', { style: 'flex:' + v / C.total + ';' + bg(g.color) }))), legend(...parts.map(([g]) => [g.color, g.name])),
-      stats(stat('Wages', !C.r && plan ? '—' : money(C.wages)), stat('Other costs', money(C.other)), stat('Left over', S && done ? money(S - C.total) : '—'))), pend);
+      stats(...(ROSTER_ON ? [stat('Wages', !C.r && plan ? '—' : money(C.wages)), stat('Other costs', money(C.other))] : [stat(done ? 'Sales' : 'Sales so far', S ? money(S) : '—')]), stat(LEFT, S && done ? money(S - C.total) : '—'))), pend);
     const box = h('div'), draw = () => box.replaceChildren(ranked('brk' + state.breakdown, state.breakdown === 'cat' ? cl : byV(items), '--deliv', (r) => pct(r.v / C.total) + ' of costs', state.breakdown === 'cat' ? 12 : 8)); draw();
     out.push(h('div.cols',
       sec('Breakdown', box, { right: pick([['cat', 'By category'], ['item', 'By item']], state.breakdown, (v) => { state.breakdown = v; render(); }, 'Break down', null, 'tinted') }),
-      sec('Week by week', h('div.card', chart(rows.map((r) => ({ week: r.w, by: r.by, w: r.w$, s: r.s, o: r.o, total: r.total, sales: r.sales })), { title: 'Costs by week', peak: true, series: GROUPS, label: (r) => fmtDay(r.week), head: (r) => 'Week of ' + fmtDay(r.week, DMY),
-        extra: (r) => Object.entries(r.by).sort((a, b) => b[1] - a[1]).map(([k, v]) => [catLabel(k), money2(v), catColor(k)]).concat([['Total costs', money2(r.total)], ['Sales', money2(r.sales)], ['Costs vs sales', r.sales ? pct(r.total / r.sales) : '—']]) }), legend(...GROUPS.map((g) => [g.color, g.name]))))));
+      sec('Week by week', h('div.card', chart(rows.map((r) => ({ week: r.w, by: r.by, w: r.w$, s: r.s, o: r.o, total: r.total, sales: r.sales })), { title: 'Costs by week', peak: true, series: GROUPS.filter((g) => ROSTER_ON || g.key !== 'w'), label: (r) => fmtDay(r.week), head: (r) => 'Week of ' + fmtDay(r.week, DMY),
+        extra: (r) => Object.entries(r.by).sort((a, b) => b[1] - a[1]).map(([k, v]) => [catLabel(k), money2(v), catColor(k)]).concat([['Total costs', money2(r.total)], ['Sales', money2(r.sales)], ['Costs vs sales', r.sales ? pct(r.total / r.sales) : '—']]) }), legend(...GROUPS.filter((g) => ROSTER_ON || g.key !== 'w').map((g) => [g.color, g.name]))))));
     const ents = C.ex.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : b.amount - a.amount));
     const add = action('Add a cost', () => openItem(), 'plus'), el = longList('ents', ents.map((e) => entryRow(e, () => openItemDetail(e.item))), 8); el.append(add);
-    out.push(sec('Entries', el, { foot: ents.length ? 'Comes to ' + money2(C.other) + ' without wages.' : null }));
+    out.push(sec('Entries', el, { foot: ents.length ? (ROSTER_ON ? 'Comes to ' + money2(C.other) + ' without wages.' : 'Comes to ' + money2(C.other) + '.') : null }));
     return out;
   }
 
@@ -1365,13 +1367,13 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
         sec('This phone', list(row({ t: 'Sharing', v: st, soft: true }), !GH.token || GH.bad ? action('Connect this phone', () => { d.shut(); setTimeout(openConnect, slide + 60); }) : null, action('Check for updates', async (ev) => { const ok = await syncAll(true); toast(ok ? 'Up to date' : 'No connection. Try again soon.'); }), GH.token && !GH.bad ? row({ t: 'Change a code', go: openCodes }) : null,
           GH.token ? row({ t: 'Disconnect this phone', plain: true, cls: 'action del', go: async () => { if (await ask('Disconnect this phone?', w ? plural(w, 'change') + ' haven’t been sent yet. They’ll stay on this phone until you connect again.' : 'You’ll need your code to connect again.', 'Disconnect')) { disconnect(); toast('Disconnected'); } } }) : null)),
         sec('Appearance', seg([['dark', 'Black'], ['light', 'Light'], ['auto', 'Match phone']], ls.get('mgf-theme') || 'dark', (v) => { ls.set('mgf-theme', v); applyTheme(); render(); }, 'Appearance')),
-        sec('Numbers', list(['Dine in', 'Uber Eats', 'DoorDash'].map((k) => row({ t: k + ' up to', v: fmtDay(srcTo(k), Object.assign({ weekday: 'short' }, DMY)), soft: true })), row({ t: 'Roster from', v: RO.length ? fmtDay(RO[RO.length - 1].from, DMY) : '—', soft: true })), { foot: 'My Grill Friend, Morley. Updates once a day from Abacus, Uber Eats, DoorDash and website order emails. Uber Eats only sends its numbers once a week, on Monday.' }));
+        sec('Numbers', list(['Dine in', 'Uber Eats', 'DoorDash'].map((k) => row({ t: k + ' up to', v: fmtDay(srcTo(k), Object.assign({ weekday: 'short' }, DMY)), soft: true })), ROSTER_ON && row({ t: 'Roster from', v: RO.length ? fmtDay(RO[RO.length - 1].from, DMY) : '—', soft: true })), { foot: 'My Grill Friend, Morley. Updates once a day from Abacus, Uber Eats, DoorDash and website order emails. Uber Eats only sends its numbers once a week, on Monday.' }));
     };
     drawSettings(); d = sheet({ title: 'Settings', body: box, cancel: 'Done', onclose: () => { drawSettings = null; } });
   }
 
   // ---------- Drawing ----------
-  const VIEWS = { today: viewToday, week: viewWeek, abacus: () => viewSys('abacus'), nextorder: () => viewSys('nextorder'), roster: viewCosts, shifts: viewRoster, items: viewItems, till: viewTill, planning: viewPlanning };
+  const VIEWS = { today: viewToday, week: viewWeek, abacus: () => viewSys('abacus'), nextorder: () => viewSys('nextorder'), roster: viewCosts, ...(ROSTER_ON ? { shifts: viewRoster } : {}), items: viewItems, till: viewTill, planning: viewPlanning };
   const nav = $('#tabs');
   function drawTabs() {
     const now = tabOf(route)[0];
