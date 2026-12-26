@@ -144,6 +144,7 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     <a href="#roster" data-tab="roster">Costs</a>
     <a href="#items" data-tab="items">Items</a>
     <a href="#till" data-tab="till">Till</a>
+    <a href="#planning" data-tab="planning">Planning</a>
   </div>
 </nav>
 <main>
@@ -261,6 +262,14 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
         <p>Count what's in the till and sign it off, and log whatever's taken out — each entry carries a time, an amount and a name.</p>
       </div>
       <div id="tillBody" style="display:flex;flex-direction:column;gap:14px"></div>
+    </section>
+
+    <section id="v-planning" class="view" hidden>
+      <div class="sect">
+        <h2>Planning</h2>
+        <p>Events coming up, and menu changes you want to make.</p>
+      </div>
+      <div id="planningBody" style="display:flex;flex-direction:column;gap:14px"></div>
     </section>
   </div>
 </main>
@@ -1357,6 +1366,111 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     try { const { data } = await expGetFile(); EXP_LIVE2 = data.entries; saveExpLive(); } catch (e) {}
   }
 
+  // ---------- Planning: events to plan for, and a menu-changes to-do list — synced the same way ----------
+  const EVT_PATH = 'events-live.json';
+  function loadEvtLive() {
+    try { const t = JSON.parse(localStorage.getItem('mgf-events-live') || '{}'); return Array.isArray(t.entries) ? t.entries : []; }
+    catch (e) { return []; }
+  }
+  let EVT_LIVE = loadEvtLive();
+  const saveEvtLive = () => { try { localStorage.setItem('mgf-events-live', JSON.stringify({ entries: EVT_LIVE })); } catch (e) {} };
+  const evtUrl = () => 'https://api.github.com/repos/' + GH_OWNER + '/' + GH_REPO + '/contents/' + EVT_PATH;
+  async function evtGetFile() {
+    const res = await fetch(evtUrl() + '?ref=' + GH_BRANCH + '&t=' + Date.now(), { headers: ghHeaders(), cache: 'no-store' });
+    if (res.status === 404) return { data: { entries: [] }, sha: null };
+    if (!res.ok) { const e = new Error('GitHub said ' + res.status); e.status = res.status; throw e; }
+    const j = await res.json();
+    let data; try { data = JSON.parse(b64ToUtf8(j.content)); } catch (e) { data = { entries: [] }; }
+    return { data: { entries: Array.isArray(data.entries) ? data.entries : [] }, sha: j.sha };
+  }
+  async function evtPutFile(data, sha, message) {
+    const body = { message: message || 'Update events', content: utf8ToB64(JSON.stringify(data, null, 2)), branch: GH_BRANCH };
+    if (sha) body.sha = sha;
+    const res = await fetch(evtUrl(), { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()), body: JSON.stringify(body) });
+    if (!res.ok) { const e = new Error(res.status === 409 ? 'conflict' : 'GitHub said ' + res.status); e.status = res.status; throw e; }
+    const j = await res.json();
+    return j.content.sha;
+  }
+  async function evtMutate(mutateFn, message) {
+    if (!GH.token) {
+      const data = { entries: EVT_LIVE.slice() };
+      mutateFn(data);
+      EVT_LIVE = data.entries;
+      saveEvtLive();
+      return { ok: true };
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { data, sha } = await evtGetFile();
+        mutateFn(data);
+        await evtPutFile(data, sha, message);
+        EVT_LIVE = data.entries;
+        saveEvtLive();
+        return { ok: true };
+      } catch (e) {
+        if (e.status === 409 && attempt === 0) continue;
+        return { ok: false, error: e };
+      }
+    }
+    return { ok: false };
+  }
+  async function evtRefresh() {
+    if (!GH.token) return;
+    try { const { data } = await evtGetFile(); EVT_LIVE = data.entries; saveEvtLive(); } catch (e) {}
+  }
+
+  const MENU_PATH = 'menu-todo.json';
+  function loadMenuLive() {
+    try { const t = JSON.parse(localStorage.getItem('mgf-menu-todo') || '{}'); return Array.isArray(t.entries) ? t.entries : []; }
+    catch (e) { return []; }
+  }
+  let MENU_LIVE = loadMenuLive();
+  const saveMenuLive = () => { try { localStorage.setItem('mgf-menu-todo', JSON.stringify({ entries: MENU_LIVE })); } catch (e) {} };
+  const menuUrl = () => 'https://api.github.com/repos/' + GH_OWNER + '/' + GH_REPO + '/contents/' + MENU_PATH;
+  async function menuGetFile() {
+    const res = await fetch(menuUrl() + '?ref=' + GH_BRANCH + '&t=' + Date.now(), { headers: ghHeaders(), cache: 'no-store' });
+    if (res.status === 404) return { data: { entries: [] }, sha: null };
+    if (!res.ok) { const e = new Error('GitHub said ' + res.status); e.status = res.status; throw e; }
+    const j = await res.json();
+    let data; try { data = JSON.parse(b64ToUtf8(j.content)); } catch (e) { data = { entries: [] }; }
+    return { data: { entries: Array.isArray(data.entries) ? data.entries : [] }, sha: j.sha };
+  }
+  async function menuPutFile(data, sha, message) {
+    const body = { message: message || 'Update menu to-do', content: utf8ToB64(JSON.stringify(data, null, 2)), branch: GH_BRANCH };
+    if (sha) body.sha = sha;
+    const res = await fetch(menuUrl(), { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders()), body: JSON.stringify(body) });
+    if (!res.ok) { const e = new Error(res.status === 409 ? 'conflict' : 'GitHub said ' + res.status); e.status = res.status; throw e; }
+    const j = await res.json();
+    return j.content.sha;
+  }
+  async function menuMutate(mutateFn, message) {
+    if (!GH.token) {
+      const data = { entries: MENU_LIVE.slice() };
+      mutateFn(data);
+      MENU_LIVE = data.entries;
+      saveMenuLive();
+      return { ok: true };
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { data, sha } = await menuGetFile();
+        mutateFn(data);
+        await menuPutFile(data, sha, message);
+        MENU_LIVE = data.entries;
+        saveMenuLive();
+        return { ok: true };
+      } catch (e) {
+        if (e.status === 409 && attempt === 0) continue;
+        return { ok: false, error: e };
+      }
+    }
+    return { ok: false };
+  }
+  async function menuRefresh() {
+    if (!GH.token) return;
+    try { const { data } = await menuGetFile(); MENU_LIVE = data.entries; saveMenuLive(); } catch (e) {}
+  }
+
   const nowHHMM = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
   const tillId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   function loadTill() {
@@ -1632,16 +1746,149 @@ footer .wrap { padding-block: 12px; display: flex; flex-wrap: wrap; justify-cont
     refreshTillViews();
   }
 
+  // ---------- Planning: events to plan for, and menu changes you want to make ----------
+  let planningSynced = false;
+
+  function buildAddEventCard() {
+    const c = card('Add an event', 'Something to plan for — a holiday, a promo, an opening — with notes for whatever needs doing.');
+    const syncP = el('p', 'note', GH.token ? 'Synced with GitHub.' : 'Not connected — saved on this device only (connect on the Till tab to share this).');
+    c.appendChild(syncP);
+
+    const row1 = el('div', 'bar');
+    const titleInp = document.createElement('input'); titleInp.type = 'text'; titleInp.placeholder = "e.g. Valentine's Day"; titleInp.style.minWidth = '180px';
+    const dateInp = document.createElement('input'); dateInp.type = 'date';
+    row1.append(fieldLabel(titleInp, 'Event'), titleInp, fieldLabel(dateInp, 'Date (optional)'), dateInp);
+    c.appendChild(row1);
+
+    const row2 = el('div', 'bar');
+    const notesInp = document.createElement('textarea'); notesInp.placeholder = 'Notes — what needs planning, promo details, anything.'; notesInp.rows = 2; notesInp.style.flex = '1'; notesInp.style.minWidth = '220px'; notesInp.style.font = 'inherit';
+    row2.append(fieldLabel(notesInp, 'Notes'), notesInp);
+    c.appendChild(row2);
+
+    const row3 = el('div', 'bar');
+    const saveBtn = el('button', 'chip', 'Add event');
+    row3.appendChild(saveBtn);
+    c.appendChild(row3);
+
+    const statusEl = el('p', 'note'); c.appendChild(statusEl);
+
+    saveBtn.addEventListener('click', async () => {
+      const title = titleInp.value.trim();
+      if (!title) { statusEl.textContent = 'Enter an event name.'; return; }
+      const entry = { id: tillId(), title, date: dateInp.value || '', notes: notesInp.value.trim() };
+      saveBtn.disabled = true;
+      statusEl.textContent = GH.token ? 'Saving to GitHub…' : 'Saving…';
+      const result = await evtMutate((data) => data.entries.push(entry), 'Add event: ' + title);
+      saveBtn.disabled = false;
+      if (result.ok) {
+        statusEl.textContent = 'Added — ' + title + (GH.token ? ' · shared on GitHub.' : '.');
+        renderPlanning();
+      } else {
+        statusEl.textContent = (result.error && (result.error.status === 401 || result.error.status === 403)) ? 'GitHub token not accepted — reconnect on the Till tab.' : 'Could not save — check your connection and try again.';
+      }
+    });
+
+    return c;
+  }
+
+  function buildEventsListCard() {
+    const c = card('Coming up');
+    if (!EVT_LIVE.length) { c.appendChild(el('div', 'empty', 'Nothing added yet — add one above.')); return c; }
+    const sorted = EVT_LIVE.slice().sort((a, b) => (a.date || '9999-99-99') < (b.date || '9999-99-99') ? -1 : (a.date || '9999-99-99') > (b.date || '9999-99-99') ? 1 : 0);
+    sorted.forEach((e) => {
+      const row = el('div', 'bar'); row.style.alignItems = 'flex-start';
+      const info = el('div'); info.style.flex = '1';
+      const head = el('div', null, e.title + (e.date ? ' — ' + fmtDay(e.date, { day: 'numeric', month: 'short', year: 'numeric' }) : ''));
+      head.style.fontWeight = '700';
+      info.appendChild(head);
+      if (e.notes) { const n = el('p', 'note', e.notes); n.style.margin = '4px 0 0'; n.style.whiteSpace = 'pre-wrap'; info.appendChild(n); }
+      row.appendChild(info);
+      const delBtn = el('button', 'chip', 'Remove');
+      delBtn.addEventListener('click', async () => {
+        delBtn.disabled = true;
+        await evtMutate((data) => { data.entries = data.entries.filter((x) => x.id !== e.id); }, 'Remove event: ' + e.title);
+        renderPlanning();
+      });
+      row.appendChild(delBtn);
+      c.appendChild(row);
+    });
+    return c;
+  }
+
+  function buildMenuTodoCard() {
+    const c = card('Menu updates', "Changes you want to make to the menu — add, remove, or reprice an item. Check it off once it's done.");
+    const syncP = el('p', 'note', GH.token ? 'Synced with GitHub.' : 'Not connected — saved on this device only (connect on the Till tab to share this).');
+    c.appendChild(syncP);
+
+    const row = el('div', 'bar');
+    const textInp = document.createElement('input'); textInp.type = 'text'; textInp.placeholder = 'e.g. Add garlic bread to the menu'; textInp.style.flex = '1'; textInp.style.minWidth = '220px';
+    const addBtn = el('button', 'chip', 'Add');
+    row.append(fieldLabel(textInp, 'Change'), textInp, addBtn);
+    c.appendChild(row);
+
+    const statusEl = el('p', 'note'); c.appendChild(statusEl);
+
+    const addEntry = async () => {
+      const text = textInp.value.trim();
+      if (!text) { statusEl.textContent = 'Enter what you want to change.'; return; }
+      addBtn.disabled = true;
+      statusEl.textContent = GH.token ? 'Saving to GitHub…' : 'Saving…';
+      const entry = { id: tillId(), text, done: false };
+      const result = await menuMutate((data) => data.entries.push(entry), 'Menu to-do: ' + text);
+      addBtn.disabled = false;
+      if (result.ok) { renderPlanning(); }
+      else statusEl.textContent = (result.error && (result.error.status === 401 || result.error.status === 403)) ? 'GitHub token not accepted — reconnect on the Till tab.' : 'Could not save — check your connection and try again.';
+    };
+    addBtn.addEventListener('click', addEntry);
+    textInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') addEntry(); });
+
+    if (!MENU_LIVE.length) { c.appendChild(el('div', 'empty', 'Nothing on the list yet.')); return c; }
+    const list = el('div'); list.style.display = 'flex'; list.style.flexDirection = 'column'; list.style.gap = '6px'; list.style.marginTop = '6px';
+    MENU_LIVE.slice().sort((a, b) => (a.done === b.done) ? 0 : a.done ? 1 : -1).forEach((m) => {
+      const row2 = el('div', 'bar'); row2.style.gap = '8px';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!m.done;
+      const label = el('span', null, m.text);
+      if (m.done) { label.style.textDecoration = 'line-through'; label.style.opacity = '0.6'; }
+      label.style.flex = '1';
+      cb.addEventListener('change', async () => {
+        cb.disabled = true;
+        await menuMutate((data) => { const found = data.entries.find((x) => x.id === m.id); if (found) found.done = cb.checked; }, (cb.checked ? 'Done: ' : 'Reopen: ') + m.text);
+        renderPlanning();
+      });
+      const delBtn = el('button', 'chip', 'Remove');
+      delBtn.addEventListener('click', async () => {
+        delBtn.disabled = true;
+        await menuMutate((data) => { data.entries = data.entries.filter((x) => x.id !== m.id); }, 'Remove menu to-do: ' + m.text);
+        renderPlanning();
+      });
+      row2.append(cb, label, delBtn);
+      list.appendChild(row2);
+    });
+    c.appendChild(list);
+    return c;
+  }
+
+  function renderPlanning() {
+    const body = $('#planningBody'); body.replaceChildren();
+    body.appendChild(buildAddEventCard());
+    body.appendChild(buildEventsListCard());
+    body.appendChild(buildMenuTodoCard());
+    if (!planningSynced && GH.token) {
+      planningSynced = true;
+      Promise.all([evtRefresh(), menuRefresh()]).then(() => { if (state.tab === 'planning') renderPlanning(); });
+    }
+  }
+
   // ---------- Routing ----------
   function render() {
-    const tab = ['week', 'abacus', 'nextorder', 'roster', 'items', 'till'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'week';
+    const tab = ['week', 'abacus', 'nextorder', 'roster', 'items', 'till', 'planning'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'week';
     state.tab = tab;
     document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.tab === tab ? 'page' : 'false'));
-    $('#v-week').hidden = tab !== 'week'; $('#v-sys').hidden = tab !== 'abacus' && tab !== 'nextorder'; $('#v-roster').hidden = tab !== 'roster'; $('#v-items').hidden = tab !== 'items'; $('#v-till').hidden = tab !== 'till';
+    $('#v-week').hidden = tab !== 'week'; $('#v-sys').hidden = tab !== 'abacus' && tab !== 'nextorder'; $('#v-roster').hidden = tab !== 'roster'; $('#v-items').hidden = tab !== 'items'; $('#v-till').hidden = tab !== 'till'; $('#v-planning').hidden = tab !== 'planning';
     $('#cmpWrap').style.display = tab === 'week' ? 'contents' : 'none';
-    $('#weekBar').hidden = tab === 'items' || tab === 'till';
+    $('#weekBar').hidden = tab === 'items' || tab === 'till' || tab === 'planning';
     sel.value = tab === 'roster' ? state.roWeek : state.week;
-    if (tab === 'week') renderWeek(); else if (tab === 'roster') renderRoster(); else if (tab === 'items') renderItems(); else if (tab === 'till') renderTill(); else renderSys(tab);
+    if (tab === 'week') renderWeek(); else if (tab === 'roster') renderRoster(); else if (tab === 'items') renderItems(); else if (tab === 'till') renderTill(); else if (tab === 'planning') renderPlanning(); else renderSys(tab);
   }
   const save = () => { try { localStorage.setItem('mgf-sales', JSON.stringify({ period: state.period, view: state.view, range: state.range, style: state.style })); } catch (e) {} };
   sel.addEventListener('change', () => { if (state.tab === 'roster') state.roWeek = sel.value; else state.week = sel.value; render(); });
