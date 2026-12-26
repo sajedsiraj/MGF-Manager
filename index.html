@@ -577,7 +577,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   }
   const TILL = makeStore('till-data.json', 'mgf-till', ['counts', 'outs'], false);
   const EXPS = makeStore('expenses-live.json', 'mgf-exp-live', ['entries'], false);
-  const EVTS = makeStore('events-live.json', 'mgf-events-live', ['entries'], true);
+  const EVTS = makeStore('events-live.json', 'mgf-events-live', ['entries', 'settings'], true);
   const MENU = makeStore('menu-todo.json', 'mgf-menu-todo', ['entries'], true);
   const waitingCount = () => sum(stores, (s) => s.q.length);
   const syncAll = (force) => Promise.all(stores.map((s) => s.sync(force))).then((r) => r.every(Boolean));
@@ -624,7 +624,22 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   // ---------- Costs and roster ----------
   const RD = D.roster || {}, ROLES = RD.roles || {}, RO = (RD.rosters || []).slice().sort((a, b) => (a.from < b.from ? -1 : 1));
   // A roster applies from its Monday until a newer one starts.
-  const rosterAt = (w) => RO.filter((r) => r.from <= w).pop() || null;
+  // Morning shifts are on the roster but the shop only opens at night for now. They count from the day mornings open.
+  const morningsFrom = () => (EVTS.get('settings').find((x) => x.id === 'mornings') || {}).date || '';
+  function rosterAt(w) {
+    const r = RO.filter((x) => x.from <= w).pop(); if (!r) return null;
+    const from = morningsFrom(), shut = from ? daysBetween(w, from) : 7; if (shut <= 0) return r;
+    const am = r.shifts.filter((s) => s.name === 'Morning'), rest = r.shifts.filter((s) => s.name !== 'Morning');
+    if (shut >= 7) return Object.assign({}, r, { shifts: rest, closed: am });
+    // Opening partway through the week: only count the days from then on.
+    const keep = (list, blank) => list.map((v, k) => (k < shut ? blank : v));
+    const part = am.map((s) => {
+      const hrs = (row, all) => sum(row.map((c, k) => (c && (all || k >= shut) ? hoursOf(s.times[k]) : 0)), (v) => v), staff = {}, personCost = {};
+      Object.entries(s.staff).forEach(([n, row]) => { staff[n] = keep(row, ''); personCost[n] = hrs(row, true) ? ((s.personCost || {})[n] || 0) * hrs(row) / hrs(row, true) : 0; });
+      return Object.assign({}, s, { times: keep(s.times, ''), cost: keep(s.cost, 0), staff, personCost });
+    });
+    return Object.assign({}, r, { shifts: part.concat(rest) });
+  }
   // Wages only count as a cost once that week's sales are in, so costs and sales always cover the same days.
   const rosterFor = (w) => (w > latestComplete ? null : rosterAt(w));
   const wagesOf = (r) => (r ? sum(r.shifts, (s) => sum(s.cost, (v) => v)) : 0);
@@ -890,7 +905,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
 
   function shiftBlock(s, i) {
     const on = Object.entries(s.staff).filter(([, r]) => r[i]);
-    return h('div.shift', h('header', h('b', s.name), h('span', shiftTime(s.times[i] || ''))), on.length ? h('div.people', on.map(([n, r]) => h('span.person', { title: roleName(r[i]) }, dot(roleCol(r[i])), n))) : h('span.s', 'Nobody rostered'));
+    return h('div.shift', h('header', h('b', s.name), h('span', shiftTime(s.times[i] || ''))), on.length ? h('div.people', on.map(([n, r]) => h('span.person', { title: roleName(r[i]) }, dot(roleCol(r[i])), n))) : h('span.s', s.times[i] ? 'Nobody rostered' : 'Not open yet'));
   }
   function viewToday() {
     const t = today(), c = lastCount(), since = tillSince(c), R = rosterAt(weekOf(t)), i = wdIndex(t);
@@ -937,7 +952,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     const cat = catTotals(days)[0]; if (cat) item('Top online category', cat.name, count(cat.q) + ' sold, ' + money(cat.v));
     const hrs = hourTotals(days), bh = hrs.indexOf(Math.max(...hrs)); if (hrs[bh] > 0) item('Busiest hour in store', hourName(bh) + ' – ' + hourName(bh + 1), money(hrs[bh]) + ' over the week');
     const de = dayEvening(days), dep = dayEvening(prev);
-    item('Day and evening', money(de.d) + ' day', money(T - de.d) + ' evening');
+    if (de.d > 0) item('Day and evening', money(de.d) + ' day', money(T - de.d) + ' evening');
     item('Orders', count(oA) + ' dine in', count(oN) + ' deliveries');
     item('Deliveries share', pct(N / T) + ' of sales', P ? pct(pN / P) + (own ? ' in ' + weekSpan(cm) : ' the week before') : null);
     const pw = pocketWeek(m); if (pw.has && pw.spent > 0) item('Kept from delivery apps', pct(pw.pocket / pw.spent), money(pw.pocket) + ' of ' + money(pw.spent));
@@ -946,7 +961,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     const bestDay = (dd) => { const b = dd.map((d) => [d, sp(d).dine + sp(d).del]).sort((x, y) => y[1] - x[1])[0]; return b[1] > 0 ? fmtDay(b[0], { weekday: 'short' }) + ' ' + money(b[1]) : '—'; };
     const dash = (v) => (v ? money(v) : '—'), W = CW.total, pW = CP.total;
     const cr = [['Total sales', T, P, money], ['Dine in', A, pA, money], ['Deliveries', N, pN, money], ['Orders', oA + oN, poA + poN, count], ['Per order', oA + oN ? T / (oA + oN) : 0, poA + poN ? P / (poA + poN) : 0, money2],
-      ['Daytime', de.d, dep.d, money], ['Evening', T - de.d, P - dep.d, money], ['Best day', bestDay(days), bestDay(prev)]]; if (topItem(m) !== '—' || topItem(cm) !== '—') cr.push(['Top item in store', topItem(m), topItem(cm)]);
+      ...(de.d > 0 || dep.d > 0 ? [['Daytime', de.d, dep.d, money], ['Evening', T - de.d, P - dep.d, money]] : []), ['Best day', bestDay(days), bestDay(prev)]]; if (topItem(m) !== '—' || topItem(cm) !== '—') cr.push(['Top item in store', topItem(m), topItem(cm)]);
     if (W || pW) cr.splice(5, 0, ['Wages', CW.wages, CP.wages, dash, 1], ['Other costs', CW.other, CP.other, dash, 1], ['Total costs', W, pW, dash, 1], ['Left over', W ? T - W : 0, pW ? P - pW : 0, dash]);
     const cmpT = h('table.cmp', h('thead', h('tr', h('th', h('span.vh', 'Measure')), h('th', weekSpan(m)), h('th', weekSpan(cm)), h('th', 'Change'))),
       h('tbody', cr.map(([n, a, b, g, inv]) => { const neg = g && a && b && (a < 0 || b < 0), c = !g || !a || !b ? null : neg ? a - b : change(a, b), same = c != null && (neg ? Math.abs(c) < 1 : Math.abs(c) < .005), nw = g || n === 'Best day' ? 'nw' : ''; return h('tr', h('td', n), h('td', { cls: nw }, g ? g(a) : a), h('td', { cls: nw }, g ? g(b) : b), h('td.nw', c == null ? '' : same ? 'Same' : h('span', { cls: (c >= 0) !== !!inv ? 'up' : 'down' }, (c >= 0 ? '+' : '−') + (neg ? money(Math.abs(c)) : Math.abs(c * 100).toFixed(0) + '%')))); })));
@@ -1077,7 +1092,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   function viewCosts() {
     const m = state.coWeek, days = daysOf(m, 7), S = salesOf(days), C = costsOf(m), plan = rosterAt(m), done = complete(m);
     const out = [head('Costs'), subSeg('roster', 'Costs'), stepper(m, (v) => { state.coWeek = v; render(); }), scanBox()];
-    const pend = !C.r && plan ? h('p.foot', { style: 'font-size:13px;line-height:18px;color:var(--ink2);padding:0 16px;margin-top:-16px' }, 'Rostered wages of ' + money(wagesOf(plan)) + ' get added once this week’s sales are in.') : null;
+    const pend = !C.r && plan ? h('p.foot', { style: 'font-size:13px;line-height:18px;color:var(--ink2);padding:0 16px;margin-top:-16px' }, 'Rostered wages of ' + money(wagesOf(plan)) + ' get added once this week’s sales are in.') : C.r && C.r.closed ? h('p.foot', { style: 'font-size:13px;line-height:18px;color:var(--ink2);padding:0 16px;margin-top:-16px' }, 'Wages are nights only, because mornings aren’t open yet.') : null;
     if (!C.total) { const fw = firstCostWeek(); out.push(empty('No costs for this week', fw && fw > m ? 'Costs start from the week of ' + fmtDay(fw, DMY) + '.' : 'Add one below, or on Items.'), pend, list(action('Add a cost', () => openItem(), 'plus'))); return out; }
 
     const cats = new Map(), items = new Map(), put = (mp, k, cat, v) => { const x = mp.get(k) || { name: k, v: 0, color: catColor(cat) }; x.v += v; mp.set(k, x); };
@@ -1104,6 +1119,14 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   }
 
   // ---------- Roster ----------
+  function openMornings() {
+    const old = morningsFrom(), day = when('Opening day', 'date', old, true);
+    sheet({ title: 'Mornings', body: [list(day.el), h('p.foot', { style: 'font-size:13px;line-height:18px;color:var(--ink2);padding:0 16px' }, 'Morning shifts count in wages from this day. Leave it empty while you’re only open at night.')], save: { text: 'Save', go: () => {
+      const v = { date: day.value || '' }; if (v.date === old) return;
+      const has = EVTS.get('settings').some((x) => x.id === 'mornings');
+      saved(has ? EVTS.set('settings', 'mornings', v, 'Set morning opening day') : EVTS.add('settings', Object.assign({ id: 'mornings' }, v), 'Set morning opening day'), 'Saved');
+    } } });
+  }
   function viewRoster() {
     const m = state.roWeek, days = daysOf(m, 7), R = rosterAt(m), t = today(), out = [head('Costs'), subSeg('shifts', 'Costs'), stepper(m, (v) => { state.roWeek = v; state.roDay = addDays(v, wdIndex(state.roDay)); render(); })];
     if (!R) return out.concat(empty('No roster for this week', RO.length ? 'The roster starts from the week of ' + fmtDay(RO[0].from, DMY) + '.' : 'No roster has been added yet.'));
@@ -1111,19 +1134,20 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     const i = wdIndex(state.roDay); let nS = 0, nH = 0; const wages = wagesOf(R);
     R.shifts.forEach((s) => Object.values(s.staff).forEach((r) => r.forEach((c, k) => { if (c) { nS++; nH += hoursOf(s.times[k]); } })));
     out.push(h('div.card', h('div.days', { role: 'group', 'aria-label': 'Day' }, days.map((d, k) => h('button', { type: 'button', cls: d === t ? 'now' : '', 'aria-pressed': String(d === state.roDay), 'aria-label': fmtDay(d, { weekday: 'long', day: 'numeric', month: 'long' }), onclick: () => { state.roDay = d; render(); } }, WD[k], h('b', fmtDay(d, { day: 'numeric' }))))),
-      R.shifts.map((s) => shiftBlock(s, i)), stats(stat('Wages this day', money(sum(R.shifts, (s) => s.cost[i]))), ...R.shifts.map((s) => stat(s.name, money(s.cost[i] || 0))))));
+      R.shifts.map((s) => shiftBlock(s, i)), stats(stat('Wages this day', money(sum(R.shifts, (s) => s.cost[i]))), ...(R.shifts.length > 1 ? R.shifts.map((s) => stat(s.name, money(s.cost[i] || 0))) : [stat('Working', plural(sum(R.shifts, (s) => Object.values(s.staff).filter((r) => r[i]).length), 'person', 'people'))]))));
+    const mf = morningsFrom(); if (R.closed || mf) out.push(list(row({ t: 'Mornings', s: !mf ? 'Not open yet, so not in wages' : mf > t ? 'In wages from opening day' : 'Open and in wages', v: mf ? fmtDay(mf, DMY) : 'Set date', soft: true, go: openMornings })));
     out.push(h('ul.legend', { style: 'padding:0 16px;margin-top:-12px' }, Object.entries(ROLES).filter(([k]) => k !== 'm').map(([k, [n]]) => h('li', dot(roleCol(k)), k === 'g' && ROLES.m ? 'Main cook' : n))));
-    const grids = R.shifts.map((s) => sec(s.name, h('div.list.scroll', { tabIndex: 0, role: 'region', 'aria-label': s.name + ' roster' }, h('table.ro', h('thead', h('tr', h('th', 'Name'), days.map((d, k) => h('th', { cls: d === t ? 'now' : '' }, WD[k] + ' ' + fmtDay(d, { day: 'numeric' }))), h('th', 'Cost'))),
+    const grid = (s, title, foot) => sec(title, h('div.list.scroll', { tabIndex: 0, role: 'region', 'aria-label': s.name + ' roster' }, h('table.ro', h('thead', h('tr', h('th', 'Name'), days.map((d, k) => h('th', { cls: d === t ? 'now' : '' }, WD[k] + ' ' + fmtDay(d, { day: 'numeric' }))), h('th', 'Cost'))),
       h('tbody', Object.entries(s.staff).map(([n, r]) => { const pc = (s.personCost || {})[n]; return h('tr', { cls: r.some(Boolean) ? '' : 'off' }, h('td', n), r.map((c) => h('td', c ? roleChip(c) : '')), h('td', pc ? money(pc) : '—')); })),
-      h('tfoot', h('tr', h('td', 'Times'), s.times.map((x) => h('td', x)), h('td')), h('tr', h('td', 'Cost'), s.cost.map((x) => h('td', money(x))), h('td', money(sum(s.cost, (v) => v)))))))));
-    out.push(...grids);
+      h('tfoot', h('tr', h('td', 'Times'), s.times.map((x) => h('td', x)), h('td')), h('tr', h('td', 'Cost'), s.cost.map((x) => h('td', money(x))), h('td', money(sum(s.cost, (v) => v))))))), { foot });
+    out.push(...R.shifts.map((s) => grid(s, s.name)), ...(R.closed || []).map((s) => grid(s, 'Morning, not open yet', 'Would add ' + money(sum(s.cost, (v) => v)) + ' a week once you open. Not counted now.')));
     const people = new Map(); R.shifts.forEach((s, j) => Object.entries(s.staff).forEach(([n, r]) => { const p = people.get(n) || { n, k: R.shifts.map(() => 0), h: 0, c: 0 }; r.forEach((c, x) => { if (c) { p.k[j]++; p.h += hoursOf(s.times[x]); } }); p.c += (s.personCost || {})[n] || 0; people.set(n, p); }));
     const rows = days.map((d, k) => { const r = { d, wd: WD[k], sales: sp(d).dine + sp(d).del, w: sum(R.shifts, (s) => s.cost[k] || 0) }; R.shifts.forEach((s, j) => { r['s' + j] = s.cost[k] || 0; }); return r; });
-    const SC = ['--deliv', '--dine', '--sand'];
+    const SC = R.shifts.map((s) => (s.name === 'Morning' ? '--deliv' : '--dine'));
     out.push(h('div.cols',
-      sec('Wages', h('div.card', fig('Whole week', money(wages), plural(nS, 'shift') + ', ' + count(nH) + ' hours'), chart(rows, { title: 'Wages by day', peak: true, series: R.shifts.map((s, j) => ({ key: 's' + j, name: s.name, color: SC[j % 3] })), label: (r) => r.wd, head: (r) => fmtDay(r.d, { weekday: 'long', day: 'numeric', month: 'short' }), extra: (r) => [['Wages', money2(r.w)], ['Sales', r.d > through ? '—' : money2(r.sales)], ['Wages vs sales', r.d > through || !r.sales ? '—' : pct(r.w / r.sales)]] }), legend(...R.shifts.map((s, j) => [SC[j % 3], s.name])))),
+      sec('Wages', h('div.card', fig('Whole week', money(wages), plural(nS, 'shift') + ', ' + count(nH) + ' hours'), chart(rows, { title: 'Wages by day', peak: true, series: R.shifts.map((s, j) => ({ key: 's' + j, name: s.name, color: SC[j] })), label: (r) => r.wd, head: (r) => fmtDay(r.d, { weekday: 'long', day: 'numeric', month: 'short' }), extra: (r) => [['Wages', money2(r.w)], ['Sales', r.d > through ? '—' : money2(r.sales)], ['Wages vs sales', r.d > through || !r.sales ? '—' : pct(r.w / r.sales)]] }), legend(...R.shifts.map((s, j) => [SC[j], s.name])))),
       sec('Each person', list([...people.values()].filter((p) => p.h > 0).sort((a, b) => b.h - a.h).map((p) => row({ t: p.n, s: p.k.map((x, j) => (x ? x + ' ' + R.shifts[j].name.toLowerCase() : '')).filter(Boolean).join(', '), v: plural(p.h, 'hour'), vs: p.c ? money(p.c) : null }))))));
-    out.push(h('p.foot', { style: 'font-size:13px;line-height:18px;color:var(--ink2);padding:0 16px' }, 'In use from the week of ' + fmtDay(R.from, DMY) + (R.source ? '. ' + R.source : '') + '. ' + (R.note || '')));
+    out.push(h('p.foot', { style: 'font-size:13px;line-height:18px;color:var(--ink2);padding:0 16px' }, 'In use from the week of ' + fmtDay(R.from, DMY) + (R.source ? '. ' + R.source : '') + '. ' + (R.note || '').replace(/: morning [^.]*a week\./, '.').replace(/ Daily costs are.*$/, '')));
     return out;
   }
 
@@ -1350,7 +1374,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   view.addEventListener('focusout', () => setTimeout(flushRender, 50));
   const onScroll = () => $('#bar').classList.toggle('on', scrollY > 46);
   addEventListener('scroll', onScroll, { passive: true });
-  function refresh() { ({ today: [TILL, EVTS, MENU], till: [TILL], planning: [EVTS, MENU], items: [EXPS], roster: [EXPS], week: [EXPS] }[route] || []).forEach((s) => s.sync()); }
+  function refresh() { ({ today: [TILL, EVTS, MENU], till: [TILL], planning: [EVTS, MENU], items: [EXPS], roster: [EXPS, EVTS], shifts: [EVTS], week: [EXPS, EVTS] }[route] || []).forEach((s) => s.sync()); }
 
   addEventListener('hashchange', render);
   let rz; addEventListener('resize', () => { if (innerWidth === lastW) return; clearTimeout(rz); rz = setTimeout(() => { lastW = innerWidth; changed(); }, 150); });
