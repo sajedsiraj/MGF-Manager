@@ -182,6 +182,9 @@ button.row:active, a.row:active { background: var(--fill); }
 .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .lows { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
 .lows button { min-height: 48px; border-radius: 14px; background: var(--fill); font-size: 17px; font-weight: 500; text-align: center; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips button { min-height: 44px; padding: 0 15px; border-radius: 100px; background: var(--fill); font-size: 16px; font-weight: 500; text-align: left; }
+.chips button[aria-pressed="true"] { background: var(--tint-fill); color: #fff; font-weight: 600; }
 .btns .wide { grid-column: 1 / -1; }
 .lows button[aria-pressed="true"] { background: var(--tint-fill); color: #fff; font-weight: 600; }
 .btn { min-height: 50px; border-radius: 100px; padding: 0 18px; font-weight: 600; text-align: center; background: var(--tint-soft); color: var(--tint); display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
@@ -592,6 +595,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   const EXPS = makeStore('expenses-live.json', 'mgf-exp-live', ['entries'], false);
   const EVTS = makeStore('events-live.json', 'mgf-events-live', ['entries', 'settings'], true);
   const MENU = makeStore('menu-todo.json', 'mgf-menu-todo', ['entries'], true);
+  const BUYS = makeStore('shopping-list.json', 'mgf-shopping', ['entries'], true);
   const IDEAS = makeStore('video-ideas.json', 'mgf-video-ideas', ['entries'], true);
   const waitingCount = () => sum(stores, (s) => s.q.length);
   const syncAll = (force) => Promise.all(stores.map((s) => s.sync(force))).then((r) => r.every(Boolean));
@@ -896,8 +900,8 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   }
 
   // ---------- Where things are ----------
-  const TABS = [['today', 'Today', 'home', ['today']], ['sales', 'Sales', 'sales', ['week', 'abacus', 'nextorder']], ['costs', 'Costs', 'costs', ROSTER_ON ? ['roster', 'shifts', 'items'] : ['roster', 'items']], ['till', 'Till', 'till', ['till']], ['planning', 'Planning', 'cal', ['planning']]];
-  const SUBS = { week: 'Total', abacus: 'Dine in', nextorder: 'Deliveries', roster: 'Costs', shifts: 'Roster', items: 'Items' };
+  const TABS = [['today', 'Today', 'home', ['today']], ['sales', 'Sales', 'sales', ['week', 'abacus', 'nextorder']], ['costs', 'Costs', 'costs', ROSTER_ON ? ['roster', 'shifts', 'items', 'shopping'] : ['roster', 'items', 'shopping']], ['till', 'Till', 'till', ['till']], ['planning', 'Planning', 'cal', ['planning']]];
+  const SUBS = { week: 'Total', abacus: 'Dine in', nextorder: 'Deliveries', roster: 'Costs', shifts: 'Roster', items: 'Items', shopping: 'Shopping' };
   const tabOf = (r) => TABS.find((t) => t[3].includes(r));
   const lastSub = { sales: 'week', costs: 'roster' }, scrolls = {};
   let route = '';
@@ -919,6 +923,31 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   const lastCount = () => TILL.get('counts').slice().sort((a, b) => ((a.date + a.time) < (b.date + b.time) ? 1 : -1))[0];
   const tillButtons = () => h('div.btns', h('button.btn.fill.wide', { type: 'button', onclick: () => openCash('count') }, 'Count the till'), h('button.btn', { type: 'button', onclick: () => openCash('in') }, 'Put cash in'), h('button.btn', { type: 'button', onclick: () => openCash('out') }, 'Take cash out'));
   const countedBy = (c) => (c ? 'Counted by ' + c.person + ', ' + relDay(c.date).replace(/^(To|Yes)/, (x) => x.toLowerCase()) + ' at ' + clock(c.time) : 'Nothing counted yet');
+  // Checks a count against the one before it: that count, plus cash sales, plus cash put in, less cash taken out.
+  // Abacus only gives cash for a whole day, so a count made mid-shift gets a range, worked out from that day's hourly sales.
+  // Cash put in could not be recorded before this date, so earlier counts can't be checked fairly.
+  const CHECK_FROM = '2026-12-27';
+  function cashIn(d, from, to) {
+    const a = ab(d), K = (a.pay || {}).Cash || 0, H = a.h || []; if (!K) return [0, 0]; if (from <= 0 && to >= 24) return [K, K];
+    if (!H.some((v) => v > 0)) return [0, K];
+    let inside = 0, outside = 0; H.forEach((v, i) => { if (!(v > 0)) return; if (i + 1 > from && i < to) inside += v + .5; if (i < from || i + 1 > to) outside += v + .5; });
+    return [Math.max(0, K - outside), Math.min(K, inside)];
+  }
+  function checkCount(c) {
+    if (!c || c.date < CHECK_FROM) return null; const at = (e) => e.date + e.time, hr = (t) => { const [x, y] = t.split(':').map(Number); return x + y / 60; };
+    const was = TILL.get('counts').filter((x) => at(x) < at(c)).sort((a, b) => (at(a) < at(b) ? 1 : -1))[0]; if (!was) return null;
+    const got = (l) => sum(TILL.get(l).filter((o) => at(o) > at(was) && at(o) <= at(c)), (o) => o.amount), put = got('ins'), out = got('outs'); let lo = 0, hi = 0;
+    for (let d = was.date; d <= c.date; d = addDays(d, 1)) {
+      if (d > through || lacks(d).includes('Dine in')) return { was, put, out, wait: d };
+      if (ab(d).s > 0 && !Object.keys(ab(d).pay || {}).length) return { was, put, out, blank: d };
+      const [a, b] = cashIn(d, d === was.date ? hr(was.time) : 0, d === c.date ? hr(c.time) : 24); lo += a; hi += b;
+    }
+    const base = was.amount + put - out, r = { was, put, out, lo, hi, from: base + lo, to: base + hi }, over = c.amount - r.to, short = r.from - c.amount, exact = hi - lo < 1;
+    r.say = short >= 1 ? (exact ? '' : 'At least ') + money2(short) + ' short' : over >= 1 ? (exact ? '' : 'At least ') + money2(over) + ' over' : exact ? 'Matches sales' : 'Counted mid-shift'; r.off = short >= 1 ? 'short' : over >= 1 ? 'over' : ''; r.exact = exact;
+    return r;
+  }
+  const checkText = (c, r) => !r ? '' : r.wait ? 'Gets checked once dine in sales for ' + fmtDay(r.wait) + ' are in' : r.blank ? 'Can’t be checked. Cash sales for ' + fmtDay(r.blank) + ' aren’t in Abacus’s report' : r.say === 'Counted mid-shift' ? 'Counted mid-shift, so it can’t be checked exactly' : r.say;
+  const checkCap = (c, onlyOff) => { const r = checkCount(c); return !r || (onlyOff && !r.off) ? null : h('div.cap.s', { style: 'font-size:15px;margin-top:-8px;' + (r.off ? 'font-weight:600' : 'color:var(--ink2)'), cls: r.off === 'short' ? 'down' : '' }, checkText(c, r)); };
   function tillSince(c, l) { return c ? TILL.get(l || 'outs').filter((o) => o.date + o.time > c.date + c.time) : []; }
   function connectBanner() {
     if (GH.token && !GH.bad) return null;
@@ -935,14 +964,15 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   function viewToday() {
     const t = today(), c = lastCount(), since = tillSince(c), put = tillSince(c, 'ins'), R = rosterAt(weekOf(t)), i = wdIndex(t);
     const days = daysOf(latestComplete, 7), prev = daysOf(addDays(latestComplete, -7), 7), S = salesOf(days), P = salesOf(prev);
-    const ev = upcoming(), undated = EVTS.get('entries').filter((e) => !e.date), todo = MENU.get('entries').filter((m) => !m.done);
+    const ev = upcoming(), undated = EVTS.get('entries').filter((e) => !e.date), todo = MENU.get('entries').filter((m) => !m.done), buy = BUYS.get('entries').filter((x) => !x.done);
     const evRows = ev.slice(0, 3).map((e) => row({ lead: calTile(e.date), t: e.title, s: e.notes || null, clip: true, v: eventWhen(e), soft: true, go: () => openEvent(e) }));
     if (undated.length) evRows.push(row({ lead: calTile(''), t: plural(undated.length, 'event') + ' without a date', s: undated.map((e) => e.title).join(', '), clip: true, href: '#planning' }));
     evRows.push(row({ lead: h('span.cal', icon('check')), t: 'Menu updates', v: todo.length ? count(todo.length) + ' to do' : 'All done', soft: true, href: '#planning' }));
+    if (buy.length) evRows.push(row({ lead: h('span.cal', icon('costs')), t: 'Shopping list', s: buy.map((x) => x.text).join(', '), clip: true, v: count(buy.length) + ' to buy', soft: true, href: '#shopping' }));
     return [
       head('Today', fmtDay(t, { weekday: 'long', day: 'numeric', month: 'long' })), connectBanner(),
       h('div.cols',
-        h('section.sec', h('div.card', fig('In the till', c ? money2(c.amount) : '—', countedBy(c)), since.length || put.length ? h('div.cap.s', { style: 'color:var(--ink2);font-size:15px;margin-top:-8px' }, [since.length ? money2(sum(since, (o) => o.amount)) + ' taken out' : '', put.length ? money2(sum(put, (o) => o.amount)) + ' put in' : ''].filter(Boolean).join(', ') + ' since then') : null, lowNow().length ? h('a.link', { href: '#till', style: 'align-self:start' }, 'Running low: ' + lowNow().map(coin).join(', ')) : null, tillButtons())),
+        h('section.sec', h('div.card', fig('In the till', c ? money2(c.amount) : '—', countedBy(c)), checkCap(c, true), since.length || put.length ? h('div.cap.s', { style: 'color:var(--ink2);font-size:15px;margin-top:-8px' }, [since.length ? money2(sum(since, (o) => o.amount)) + ' taken out' : '', put.length ? money2(sum(put, (o) => o.amount)) + ' put in' : ''].filter(Boolean).join(', ') + ' since then') : null, lowNow().length ? h('a.link', { href: '#till', style: 'align-self:start' }, 'Running low: ' + lowNow().map(coin).join(', ')) : null, tillButtons())),
         R ? sec('Working today', h('div.card', R.shifts.map((s) => shiftBlock(s, i))), { right: h('a.link', { href: '#shifts' }, 'Roster') }) : null,
         sec('Coming up', list(evRows), { right: h('a.link', { href: '#planning' }, 'Planning') }),
         sec('Sales', h('div.card', fig(weekSpan(latestComplete), money(S), versus(S, P, 'the week before')),
@@ -1180,6 +1210,33 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     return out;
   }
 
+  // ---------- Shopping list ----------
+  const buyId = (name) => 'buy-' + name.trim().toLowerCase();
+  const toBuy = (v) => { BUYS.del('entries', v.id, 'To buy: ' + v.text); return BUYS.add('entries', Object.assign({ qty: '', done: false }, v), 'To buy: ' + v.text); };   // removing first lets something bought before go back on
+  const offline = (ok) => { if (!ok) toast('No connection. It’ll send by itself later.'); };
+  function openBuy(x) {
+    const name = input({ placeholder: 'Garlic bread', value: x ? x.text : '', maxLength: 80, autocapitalize: 'words' }), qty = input({ placeholder: 'Optional', value: x ? x.qty || '' : '', maxLength: 60 }); let d;
+    d = sheet({ title: x ? 'To buy' : 'Add to the list', focus: x ? null : name, body: [list(field('Item', name), field('How much', qty)), x ? list(row({ t: 'Remove', plain: true, cls: 'action center del', go: () => { d.shut(); saved(BUYS.del('entries', x.id, 'Off the list: ' + x.text), 'Removed'); } })) : null], save: { text: x ? 'Save' : 'Add', go: () => {
+      const text = name.value.trim(); if (!text) return 'Write what to buy.'; const v = { text, qty: qty.value.trim() };
+      if (x) saved(BUYS.set('entries', x.id, v, 'To buy: ' + text), 'Saved'); else saved(toBuy(Object.assign({ id: buyId(text) }, v)), 'Added');
+    } } });
+  }
+  let buyQ = '';
+  function viewShopping() {
+    const es = BUYS.get('entries'), todo = es.filter((x) => !x.done), got = es.filter((x) => x.done), known = itemGroups().filter((i) => STOCK.includes(i.cat)).sort((a, b) => b.n - a.n || (a.last < b.last ? 1 : -1)), byId = new Map(known.map((i) => [buyId(i.name), i]));
+    const sub = (x) => { const i = byId.get(x.id); return [x.qty, i ? 'Last time: ' + [i.lastQty, money2(i.entries[i.n - 1].amount)].filter(Boolean).join(', ') : ''].filter(Boolean).join(' · '); };
+    const box = h('div.chips'), q = h('input', { type: 'search', placeholder: 'Search what you buy', value: buyQ, 'aria-label': 'Search what you buy', enterKeyHint: 'search', autocomplete: 'off' }), on = new Set(todo.map((x) => x.id));
+    const draw = () => {
+      const s = buyQ.trim().toLowerCase(), l = known.filter((i) => !s || i.name.toLowerCase().includes(s)), few = s || state.open.buy ? l : l.slice(0, 20);
+      box.replaceChildren(...few.map((i) => { const id = buyId(i.name), is = on.has(id); return h('button', { type: 'button', 'aria-pressed': String(is), onclick: () => (is ? BUYS.del('entries', id, 'Off the list: ' + i.name) : toBuy({ id, text: i.name })).then(offline) }, i.name); }), few.length < l.length ? h('button.link', { type: 'button', style: 'background:none', onclick: () => { state.open.buy = true; draw(); } }, 'Show all ' + l.length) : '', l.length ? '' : h('span', { style: 'color:var(--ink2)' }, 'Nothing called “' + buyQ.trim() + '”.'));
+    };
+    q.addEventListener('input', () => { buyQ = q.value; draw(); }); draw();
+    return [head('Costs'), subSeg('shopping', 'Costs'), GH.token && !GH.bad ? null : connectBanner(),
+      sec('To buy', list(todo.map((x) => tickRow(BUYS, x, sub(x), openBuy)), action('Add something else', () => openBuy(), 'plus')), { foot: todo.length ? 'Tick things off as you get them.' : 'Nothing on the list. Tap what’s running low below.' }),
+      sec('Running low?', h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr);gap:14px' }, h('label.search', icon('search'), q), box)),
+      got.length ? sec('Got it', longList('got', got.map((x) => tickRow(BUYS, x, null, openBuy)), 5), { right: h('button.link', { type: 'button', onclick: async () => { if (await ask('Clear what you’ve got?', plural(got.length, 'item') + ' will be removed for everyone.', 'Clear')) { let p; got.forEach((x) => { p = BUYS.del('entries', x.id, 'Clear bought items'); }); saved(p, 'Cleared'); } } }, 'Clear') }) : null];
+  }
+
   // ---------- Items ----------
   function parseQty(q) { const m = String(q || '').trim().match(/^(\d+(?:\.\d+)?)\s*(.*)$/); if (!m || !Number(m[1])) return null; return { n: Number(m[1]), unit: m[2].trim().replace(/^x\s*/i, '') || 'each' }; }
   const SORTS = { total: ['Most spent', (a, b) => b.total - a.total], recent: ['Recently bought', (a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0)], oldest: ['Longest ago', (a, b) => (a.last < b.last ? -1 : a.last > b.last ? 1 : 0)], category: ['Category', (a, b) => a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name)], cost: ['Cost each time', (a, b) => b.avg - a.avg], az: ['Name', (a, b) => a.name.localeCompare(b.name)] };
@@ -1302,8 +1359,10 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   }
   const LISTS = { count: 'counts', out: 'outs', in: 'ins' }, coinText = (e) => Object.entries(e.coins || {}).map(([k, q]) => q + ' x ' + k).join(', ');
   function openCashEntry(kind, e) {
-    let d; const w = TILL.waiting(e.id);
-    d = sheet({ title: { count: 'Till count', out: 'Cash out', in: 'Cash in' }[kind], body: [h('div.card', fig({ count: 'Counted', out: 'Taken out', in: 'Put in' }[kind], money2(e.amount), 'Signed by ' + e.person)), list(row({ t: 'Date', v: fmtDay(e.date, Object.assign({ weekday: 'short' }, DMY)) }), row({ t: 'Time', v: clock(e.time) }), e.coins ? row({ t: 'Notes and coins', v: coinText(e), cls: 'wrapv' }) : null, e.note ? row({ t: 'Note', v: e.note, cls: 'wrapv' }) : null, w ? row({ t: 'Status', v: GH.token ? 'Waiting to send' : 'On this phone only' }) : null),
+    let d; const w = TILL.waiting(e.id), r = kind === 'count' ? checkCount(e) : null, span = r && !r.wait && !r.blank, rng = (a, b) => (b - a < 1 ? money2(b) : money2(a) + ' to ' + money2(b));
+    const check = r ? sec('Check', list(row({ t: 'Last count', s: relDay(r.was.date) + ' at ' + clock(r.was.time), v: money2(r.was.amount) }), row({ t: 'Cash sales', v: span ? '+' + rng(r.lo, r.hi) : 'Not in yet', cls: 'wrapv' }), r.put ? row({ t: 'Put in', v: '+' + money2(r.put) }) : null, r.out ? row({ t: 'Taken out', v: '−' + money2(r.out) }) : null, span ? row({ t: 'Should be', v: rng(r.from, r.to), strong: true, cls: 'wrapv' }) : null, row({ t: 'Counted', v: money2(e.amount), strong: true })),
+      { foot: checkText(e, r) + '.' + (span && !r.exact ? ' Abacus only gives cash sales for the whole day. Count before opening or after closing to get an exact answer.' : '') }) : null;
+    d = sheet({ title: { count: 'Till count', out: 'Cash out', in: 'Cash in' }[kind], body: [h('div.card', fig({ count: 'Counted', out: 'Taken out', in: 'Put in' }[kind], money2(e.amount), 'Signed by ' + e.person)), list(row({ t: 'Date', v: fmtDay(e.date, Object.assign({ weekday: 'short' }, DMY)) }), row({ t: 'Time', v: clock(e.time) }), e.coins ? row({ t: 'Notes and coins', v: coinText(e), cls: 'wrapv' }) : null, e.note ? row({ t: 'Note', v: e.note, cls: 'wrapv' }) : null, w ? row({ t: 'Status', v: GH.token ? 'Waiting to send' : 'On this phone only' }) : null), check,
       list(row({ t: 'Delete', plain: true, cls: 'action center del', go: async () => { if (await ask('Delete this entry?', money2(e.amount) + ', signed by ' + e.person + '. This removes it for everyone.', 'Delete')) { d.shut(); saved(TILL.del(LISTS[kind], e.id, 'Remove till entry'), 'Deleted'); } } }))] });
   }
   function viewTill() {
@@ -1311,9 +1370,9 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     const all = TILL.get('counts').map((e) => ['count', e]).concat(outs.map((e) => ['out', e]), TILL.get('ins').map((e) => ['in', e])).sort((a, b) => ((a[1].date + a[1].time) < (b[1].date + b[1].time) ? 1 : -1));
     const lim = state.open.till ? all.length : 30, groups = new Map(); all.slice(0, lim).forEach((x) => { const g = groups.get(x[1].date) || []; g.push(x); groups.set(x[1].date, g); });
     return [head('Till'), connectBanner(),
-      h('div.card', fig('In the till', c ? money2(c.amount) : '—', countedBy(c)), put.length ? h('div.cap.s', { style: 'color:var(--ink2);font-size:15px;margin-top:-8px' }, money2(sum(put, (o) => o.amount)) + ' put in since then') : null, tillButtons(), stats(stat('Since count', money2(sum(since, (o) => o.amount)), 'taken out'), stat('Today', money2(sum(day, (o) => o.amount)), 'taken out'), stat('This week', money2(sum(week, (o) => o.amount)), 'taken out'))), lowChange(),
+      h('div.card', fig('In the till', c ? money2(c.amount) : '—', countedBy(c)), checkCap(c), put.length ? h('div.cap.s', { style: 'color:var(--ink2);font-size:15px;margin-top:-8px' }, money2(sum(put, (o) => o.amount)) + ' put in since then') : null, tillButtons(), stats(stat('Since count', money2(sum(since, (o) => o.amount)), 'taken out'), stat('Today', money2(sum(day, (o) => o.amount)), 'taken out'), stat('This week', money2(sum(week, (o) => o.amount)), 'taken out'))), lowChange(),
       all.length ? null : empty('Nothing here yet', 'Counts and cash put in or taken out show up here.'),
-      ...[...groups].map(([d, l]) => sec(relDay(d), list(l.map(([k, e]) => row({ lead: h('span.cal', { style: 'height:46px' }, icon({ count: 'till', out: 'out', in: 'put' }[k])), t: { count: 'Till counted', out: 'Cash taken out', in: 'Cash put in' }[k], s: [e.person, clock(e.time), coinText(e), e.note].filter(Boolean).join(' · '), v: ({ out: '−', in: '+' }[k] || '') + money2(e.amount), strong: true, vs: TILL.waiting(e.id) ? (GH.token ? 'Not sent yet' : 'This phone only') : null, go: () => openCashEntry(k, e) }))))),
+      ...[...groups].map(([d, l]) => sec(relDay(d), list(l.map(([k, e]) => row({ lead: h('span.cal', { style: 'height:46px' }, icon({ count: 'till', out: 'out', in: 'put' }[k])), t: { count: 'Till counted', out: 'Cash taken out', in: 'Cash put in' }[k], s: [e.person, clock(e.time), coinText(e), e.note].filter(Boolean).join(' · '), v: ({ out: '−', in: '+' }[k] || '') + money2(e.amount), strong: true, vs: TILL.waiting(e.id) ? (GH.token ? 'Not sent yet' : 'This phone only') : k === 'count' ? (checkCount(e) || {}).say || null : null, go: () => openCashEntry(k, e) }))))),
       all.length > lim ? list(action('Show all ' + count(all.length), () => { state.open.till = true; render(); })) : null];
   }
 
@@ -1409,7 +1468,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   }
 
   // ---------- Drawing ----------
-  const VIEWS = { today: viewToday, week: viewWeek, abacus: () => viewSys('abacus'), nextorder: () => viewSys('nextorder'), roster: viewCosts, ...(ROSTER_ON ? { shifts: viewRoster } : {}), items: viewItems, till: viewTill, planning: viewPlanning };
+  const VIEWS = { today: viewToday, week: viewWeek, abacus: () => viewSys('abacus'), nextorder: () => viewSys('nextorder'), roster: viewCosts, ...(ROSTER_ON ? { shifts: viewRoster } : {}), items: viewItems, shopping: viewShopping, till: viewTill, planning: viewPlanning };
   const nav = $('#tabs');
   function drawTabs() {
     const now = tabOf(route)[0];
@@ -1434,7 +1493,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   view.addEventListener('focusout', () => setTimeout(flushRender, 50));
   const onScroll = () => $('#bar').classList.toggle('on', scrollY > 46);
   addEventListener('scroll', onScroll, { passive: true });
-  function refresh() { ({ today: [TILL, EVTS, MENU], till: [TILL], planning: [EVTS, MENU, IDEAS], items: [EXPS], roster: [EXPS, EVTS], shifts: [EVTS], week: [EXPS, EVTS] }[route] || []).forEach((s) => s.sync()); }
+  function refresh() { ({ today: [TILL, EVTS, MENU, BUYS], shopping: [BUYS, EXPS], till: [TILL], planning: [EVTS, MENU, IDEAS], items: [EXPS], roster: [EXPS, EVTS], shifts: [EVTS], week: [EXPS, EVTS] }[route] || []).forEach((s) => s.sync()); }
 
   addEventListener('hashchange', render);
   let rz; addEventListener('resize', () => { if (innerWidth === lastW) return; clearTimeout(rz); rz = setTimeout(() => { lastW = innerWidth; changed(); }, 150); });
