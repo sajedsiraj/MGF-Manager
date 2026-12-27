@@ -53,6 +53,16 @@ function clockCard() {
   return h('div.card.clock', h('div', h('div.st', { cls: p.brk_at ? 'brk' : 'on' }, p.brk_at ? 'On a break' : 'Clocked in'), h('div.big', p.brk_at ? dur(fl(nowMs()) - fl(p.brk_at)) : dur(worked(p))), h('div.cap', p.brk_at ? 'Break started at ' + at12(p.brk_at) : 'Since ' + at12(p.in_at) + (p.brk_min ? ', less ' + dur(p.brk_min) + ' break' : ''))), h('div.btns', btn(p.brk_at ? 'End break' : 'Start break', p.brk_at ? 'back' : 'break', !!p.brk_at), btn('Clock out', 'out', !p.brk_at)));
 }
 
+// ---------- What regular staff see ----------
+function viewMine() {
+  const next = S.shifts, old = S.mine.filter(broken), due = dueToday(), left = due.filter((t) => !doneTick(t)).length, duties = S.tasks.filter((t) => t.kind === 'duty');
+  return [title('Hi ' + S.me.name, fmtDay(today(), { weekday: 'long', day: 'numeric', month: 'long' })), clockCard(),
+    old.length ? h('div.banner', h('div', h('b', 'You didn’t clock out'), h('p', fmtDay(dayAt(old[0].in_at), WDM) + ', in at ' + at12(old[0].in_at) + '. Tell a manager when you finished so they can fix it.'))) : null,
+    sec('Your shifts', next.length ? list(next.map((s) => row({ t: relDay(s.date), s: s.note || null, v: span(s) }))) : list(h('div.empty', 'No shifts coming up.'))),
+    due.length ? sec('Your tasks', list(due.map(taskRow)), { foot: left ? plural(left, 'task') + ' left today.' : 'All done for today.' }) : null,
+    duties.length ? sec('You look after', list(duties.map((t) => row({ t: t.title, s: t.notes || null })))) : null];
+}
+
 // ---------- Today ----------
 const shiftsOn = (d) => S.shifts.filter((s) => s.date === d);
 const doneTick = (t) => S.ticks.find((x) => x.task_id === t.id && x.period === (t.kind === 'weekly' ? weekOf(today()) : today()));
@@ -60,14 +70,6 @@ const dueToday = () => S.tasks.filter((t) => t.kind === 'daily' || (t.kind === '
 const shiftRow = (s, go) => row({ t: nameOf(s.person_id), s: s.note || null, v: span(s), vs: dur(shiftMin(s)), cls: s.person_id === S.me.id ? 'mine' : '', go });
 function viewToday() {
   const d = today(), on = shiftsOn(d), due = dueToday(), left = due.filter((t) => !doneTick(t)).length, taskSec = due.length ? sec('Tasks today', list(due.map(taskRow)), { foot: left ? plural(left, 'task') + ' left.' : 'All done.' }) : null;
-  const old = S.mine.filter(broken);
-  if (!boss()) {
-    const next = S.shifts.find((s) => s.person_id === S.me.id && s.date > d), mine = on.filter((s) => s.person_id === S.me.id);
-    return [title('Hi ' + S.me.name, fmtDay(d, { weekday: 'long', day: 'numeric', month: 'long' })), clockCard(),
-      old.length ? h('div.banner', h('div', h('b', 'You didn’t clock out'), h('p', fmtDay(dayAt(old[0].in_at), WDM) + ', in at ' + at12(old[0].in_at) + '. Tell a manager when you finished so they can fix it.'))) : null,
-      sec('Your shift', mine.length ? list(mine.map((s) => row({ t: 'Today', s: s.note || null, v: span(s), vs: dur(shiftMin(s)) }))) : list(row(next ? { t: 'Next: ' + relDay(next.date), s: next.note || 'Nothing for you today', v: span(next) } : { t: 'No shifts coming up' }))),
-      taskSec, on.length ? sec('Working today', list(on.map((s) => shiftRow(s)))) : null];
-  }
   const low = S.stock.filter((x) => x.state === 'low' || x.state === 'out'), last = Math.max(0, ...S.stock.map((x) => x.at || 0)), late = on.filter((s) => { const m = (nowMs() - Date.parse(s.date + 'T' + s.start + ':00Z') + 8 * HOUR) / MIN; return m > 10 && m < shiftMin(s) && !S.came.includes(s.person_id); });
   const alone = S.team.length < 5 && !S.team.some((p) => p.role === 'staff');
   return [title('Today', fmtDay(d, { weekday: 'long', day: 'numeric', month: 'long' })),
@@ -102,9 +104,9 @@ function openShift(s) {
 
 // ---------- Tasks ----------
 function taskRow(t) {
-  const done = doneTick(t), others = t.person_id ? (t.person_id === S.me.id ? '' : nameOf(t.person_id)) : '', late = t.kind === 'weekly' && !done && t.weekday < wdIndex(today());
+  const done = doneTick(t), others = boss() && t.person_id && t.person_id !== S.me.id ? nameOf(t.person_id) : '', late = t.kind === 'weekly' && !done && t.weekday < wdIndex(today());
   const tick = h('button.tick', { type: 'button', role: 'checkbox', 'aria-checked': String(!!done), 'aria-label': t.title, onclick: async () => { const on = !done; tick.setAttribute('aria-checked', String(on)); if (!await quick('tick', { id: t.id, on })) tick.setAttribute('aria-checked', String(!!done)); } }, h('i', icon('check')));
-  const info = [done ? 'Done by ' + (done.person_id === S.me.id ? 'you' : nameOf(done.person_id)) + (dayAt(done.at) === today() ? ' at ' + at12(done.at) : ' on ' + fmtDay(dayAt(done.at), { weekday: 'long' })) : late ? 'Was due ' + WDL[t.weekday] : '', others].filter(Boolean).join(', ');
+  const info = [done ? (boss() ? 'Done by ' + (done.person_id === S.me.id ? 'you' : nameOf(done.person_id)) : done.mine ? 'Done by you' : 'Done') + (dayAt(done.at) === today() ? ' at ' + at12(done.at) : ' on ' + fmtDay(dayAt(done.at), { weekday: 'long' })) : late ? 'Was due ' + WDL[t.weekday] : '', others].filter(Boolean).join(', ');
   const e = h('div.row', tick, h(boss() || t.notes ? 'button.mid' : 'span.mid', { type: boss() || t.notes ? 'button' : null, onclick: boss() ? () => openTask(t) : t.notes ? () => sheet({ title: t.title, body: h('p.note.pre', t.notes) }) : null }, h('span.t', { cls: done ? 'donetext' : '' }, t.title), info ? h('span.s', info) : null, t.notes && !done ? h('span.s.clip', t.notes) : null)); e.style.setProperty('--ins', '52px'); return e;
 }
 function viewTasks() {
@@ -128,7 +130,7 @@ const LV = [['ok', 'Good'], ['low', 'Low'], ['out', 'Out']];
 function viewStock() {
   const n = Object.keys(draft).length, bar = h('div.savebar', { hidden: !n }), show = () => { const k = Object.keys(draft).length; bar.hidden = !k; bar.replaceChildren(h('button.btn.fill', { type: 'button', onclick: async (ev) => { ev.target.disabled = true; const items = Object.entries(draft).map(([id, state]) => ({ id, state })); if (await quick('stockCheck', { items }, 'Stock check saved')) { draft = {}; render(true); } else ev.target.disabled = false; } }, 'Save ' + plural(k, 'item'))); }; show();
   const levels = (x) => { const box = h('div.levels', { role: 'group', 'aria-label': x.name }); LV.forEach(([v, t]) => box.append(h('button', { type: 'button', cls: v, 'aria-pressed': String((draft[x.id] || x.state) === v), onclick: () => { draft[x.id] = v; [...box.children].forEach((b, i) => b.setAttribute('aria-pressed', String(LV[i][0] === v))); show(); } }, t))); return box; };
-  const body = h('div.cols'), draw = () => { const q = at.find.toLowerCase(), l = S.stock.filter((x) => (!at.low || x.state === 'low' || x.state === 'out') && x.name.toLowerCase().includes(q)); body.replaceChildren(...(l.length ? [...new Set(l.map((x) => x.category))].map((c) => sec(c || 'Other', list(l.filter((x) => x.category === c).map((x) => { const mid = [h('span.t', x.name), h('span.s', x.at ? relDay(dayAt(x.at)) + ', ' + nameOf(x.person_id) : 'Not checked yet')]; return h('div.row', boss() ? h('button.mid', { type: 'button', 'aria-label': 'Change ' + x.name, onclick: () => openStock(x) }, mid) : h('span.mid', mid), levels(x)); })))) : [empty('', at.low ? 'Nothing is low or out.' : S.stock.length ? 'No items match.' : boss() ? 'Add the things you want checked.' : 'No items to check yet.')])); }; draw();
+  const body = h('div.cols'), draw = () => { const q = at.find.toLowerCase(), l = S.stock.filter((x) => (!at.low || x.state === 'low' || x.state === 'out') && x.name.toLowerCase().includes(q)); body.replaceChildren(...(l.length ? [...new Set(l.map((x) => x.category))].map((c) => sec(c || 'Other', list(l.filter((x) => x.category === c).map((x) => { const mid = [h('span.t', x.name), !boss() ? null : h('span.s', x.at ? relDay(dayAt(x.at)) + ', ' + nameOf(x.person_id) : 'Not checked yet')]; return h('div.row', boss() ? h('button.mid', { type: 'button', 'aria-label': 'Change ' + x.name, onclick: () => openStock(x) }, mid) : h('span.mid', mid), levels(x)); })))) : [empty('', at.low ? 'Nothing is low or out.' : S.stock.length ? 'No items match.' : boss() ? 'Add the things you want checked.' : 'No items to check yet.')])); }; draw();
   return [title('Stock'), seg([['all', 'Everything'], ['low', 'Low or out']], at.low ? 'low' : 'all', (v) => { at.low = v === 'low'; draw(); }, 'Show'), h('label.search', icon('search'), h('input', { type: 'search', placeholder: 'Find an item', 'aria-label': 'Find an item', value: at.find, oninput: (ev) => { at.find = ev.target.value; draw(); } })), body, boss() ? list(action('Add an item', () => openStock({}), 'plus')) : null, bar];
 }
 function openStock(x) {
@@ -139,10 +141,6 @@ function openStock(x) {
 // ---------- Hours ----------
 const where = (p) => (p.in_where === 'away' || p.out_where === 'away' ? 'Away from the shop' : p.in_where === 'off' || p.out_where === 'off' ? 'No location' : '');
 const punchRow = (p, go) => row({ t: relDay(dayAt(p.in_at)), s: [at12(p.in_at) + ' – ' + (p.out_at ? at12(p.out_at) : live(p) ? 'now' : 'didn’t clock out'), p.brk_min ? dur(p.brk_min) + ' break' : '', go && (p.in_via === 'phone' || p.out_via === 'phone') ? 'Phone' : '', go ? where(p) : '', p.edited_at ? 'Changed by a manager' : ''].filter(Boolean).join(', '), v: broken(p) ? (go ? 'Fix' : '?') : dur(worked(p)), go });
-function viewHours() {
-  const mon = weekOf(today()), w = at.hweek || mon, l = S.mine.filter((p) => weekOf(dayAt(p.in_at)) === w), pay = sum(l, (p) => payFor(p, S.me));
-  return [title('Hours'), stepper(w, addDays(mon, -28), mon, (m) => { at.hweek = m; render(); }), h('div.card', h('div.fig', h('div.lbl', 'Hours worked'), h('div.big', dur(sum(l, worked))), h('div.cap', S.me.rate == null ? 'Your pay rate isn’t set yet.' : 'About ' + money2(pay) + ' before tax'))), sec('Days', l.length ? list(l.map((p) => punchRow(p))) : list(h('div.empty', 'No hours this week.')), { foot: S.me.rate == null ? 'If something looks wrong, tell a manager.' : 'Pay is an estimate and doesn’t include public holidays. If something looks wrong, tell a manager.' })];
-}
 function teamHours() {
   const mon = weekOf(today()), w = at.hweek || mon, step = stepper(w, addDays(mon, -364), mon, (m) => { at.hweek = m; render(); }); const H = hours[w];
   if (!H) { call('hours', { week: w }).then((r) => { hours[w] = r; if (route() === 'team') render(); }).catch((e) => toast(e.message)); return [step, empty('', 'Loading…')]; }
@@ -180,7 +178,7 @@ function openPerson(p) {
   const money = (v, ph) => input({ value: v == null ? '' : String(v), inputMode: 'decimal', placeholder: ph, maxLength: 6 }), name = input({ value: p.name || '', placeholder: 'First name', maxLength: 40 }), r = [money(p.rate, 'Per hour'), money(p.rate_sat, 'Same as weekdays'), money(p.rate_sun, 'Same as weekdays')]; let role = p.role;
   const num = (i) => { const v = i.value.replace(/[$\s]/g, ''); return v === '' ? null : /^\d*\.?\d*$/.test(v) && /\d/.test(v) ? Number(v) : NaN; };
   const code = (newPin) => async () => { d.shut(); quick('invite', { id: p.id, newPin }, (x) => showCode(x.code, p)); };
-  const d = sheet({ title: p.id ? p.name : role === 'staff' ? 'New staff member' : 'New manager', focus: p.id ? null : name, body: [h('div.list', field('Name', name)), seg([['staff', 'Staff'], ['manager', 'Manager']], role, (v) => { role = v; d.touch(); }, 'Role'), sec('Pay per hour', h('div.list', field('Weekdays', r[0]), field('Saturday', r[1]), field('Sunday', r[2])), { foot: 'Only managers and this person can see it.' }),
+  const d = sheet({ title: p.id ? p.name : role === 'staff' ? 'New staff member' : 'New manager', focus: p.id ? null : name, body: [h('div.list', field('Name', name)), seg([['staff', 'Staff'], ['manager', 'Manager']], role, (v) => { role = v; d.touch(); }, 'Role'), sec('Pay per hour', h('div.list', field('Weekdays', r[0]), field('Saturday', r[1]), field('Sunday', r[2])), { foot: 'Only managers can see this.' }),
     p.id ? list(action('Get a sign-in code', code(false), 'out'), action('Forgot their PIN', async () => { if (await ask('Reset ' + p.name + '’s PIN?', 'The old PIN stops working. They pick a new one with a new code.', 'Reset PIN')) code(true)(); }, 'gear')) : null,
     p.id && p.id !== S.me.id ? list(p.phones ? row({ t: 'Sign out of their phones', cls: 'action', plain: true, go: () => d.shut(quick('signOut', { id: p.id }, 'Signed out')) }) : null, row({ t: 'Remove from the team', cls: 'action del', plain: true, go: async () => { if (await ask('Remove ' + p.name + '?', 'They’re signed out straight away and their coming shifts are removed. Their hours are kept.', 'Remove')) d.shut(quick('removePerson', { id: p.id }, 'Removed')); } })) : null],
     save: { go: save('savePerson', () => { const v = r.map(num); if (v.some(Number.isNaN)) return 'Check the pay rates.'; return { id: p.id, name: name.value, role, rate: v[0], rate_sat: v[1], rate_sun: v[2] }; }, (x) => { if (p.id) toast('Saved'); else setTimeout(() => quick('invite', { id: x.id }, (c) => showCode(c.code, byId(S.team, x.id))), 300); }) } });
@@ -190,7 +188,7 @@ function showCode(c, p) {
   sheet({ title: p ? 'Code for ' + p.name : 'Shop device code', body: [h('div', h('div.bigcode', nice), h('p.note', { style: 'text-align:center' }, p ? 'Works for 2 days. Send it only to ' + p.name + '.' : 'Works once, for 1 hour. On the shop device, open ' + location.host + ' and enter it.')), p ? h('button.btn.fill.wide', { type: 'button', onclick: async () => { if (navigator.share) { try { await navigator.share({ text }); } catch (e) {} } else { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch (e) { toast('Couldn’t copy it. Read the code out instead.'); } } } }, navigator.share ? 'Send code' : 'Copy message') : null, p ? h('p.note', 'On iPhone, they open the link in Safari, tap Share, then Add to Home Screen. The first time they open the new icon it asks for this code again.') : null] });
 }
 function openMe() {
-  const d = sheet({ title: S.me.name, body: [boss() ? null : list(row({ t: 'Hours and pay', go: () => { d.shut(); go('hours'); } })), boss() ? list(row({ t: 'Sales, till and costs', s: 'The managers’ app', href: 'https://sajedsiraj.github.io/MGF-Manager/index.html' })) : null, S.shopSet ? h('p.note', 'Your location is only checked when you clock in or out, to see how far you are from the shop. The app keeps the distance, not where you are.') : null, list(row({ t: 'Sign out', cls: 'action del', plain: true, go: async () => { if (await ask('Sign out?', 'You’ll need a new code from a manager to get back in.', 'Sign out')) { d.shut(); try { await call('leave'); S = { kind: 'none' }; code = ''; needPin = null; draft = {}; hours = {}; render(true); } catch (e) { toast(e.message); } } } }))] });
+  const d = sheet({ title: S.me.name, body: [boss() ? list(row({ t: 'Sales, till and costs', s: 'The managers’ app', href: S.main })) : null, S.shopSet ? h('p.note', 'Your location is only checked when you clock in or out, to see how far you are from the shop. The app keeps the distance, not where you are.') : null, list(row({ t: 'Sign out', cls: 'action del', plain: true, go: async () => { if (await ask('Sign out?', 'You’ll need a new code from a manager to get back in.', 'Sign out')) { d.shut(); try { await call('leave'); S = { kind: 'none' }; code = ''; needPin = null; draft = {}; hours = {}; render(true); } catch (e) { toast(e.message); } } } }))] });
 }
 
 // ---------- Signing in ----------
@@ -219,14 +217,14 @@ function openPad(p) {
 }
 
 // ---------- Moving around ----------
-const TABS = { staff: [['today', 'Today', 'home', viewToday], ['shifts', 'Shifts', 'cal', viewShifts], ['tasks', 'Tasks', 'check', viewTasks], ['stock', 'Stock', 'costs', viewStock], ['hours', 'Hours', 'till', viewHours]], manager: [['today', 'Today', 'home', viewToday], ['shifts', 'Shifts', 'cal', viewShifts], ['tasks', 'Tasks', 'check', viewTasks], ['stock', 'Stock', 'costs', viewStock], ['team', 'Team', 'people', viewTeam]] };
+const TABS = { staff: [['today', 'Today', 'home', viewMine], ['stock', 'Stock', 'costs', viewStock]], manager: [['today', 'Today', 'home', viewToday], ['shifts', 'Shifts', 'cal', viewShifts], ['tasks', 'Tasks', 'check', viewTasks], ['stock', 'Stock', 'costs', viewStock], ['team', 'Team', 'people', viewTeam]] };
 const route = () => { const r = location.hash.slice(1), t = TABS[S && S.kind]; return t && t.some((x) => x[0] === r) ? r : 'today'; }, go = (r) => { if (route() === r) render(true); else location.hash = r; };
 const typing = () => { const a = document.activeElement; return a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
 let shown = '';
 function render(force) {
   if (!S) return; if (!force && (sheets.length || typing())) { held = true; return; } held = false;
-  const t = TABS[S.kind], r = t ? route() : S.kind; document.body.classList.toggle('solo', !t);
-  if (t) $('#tabs').replaceChildren(h('div.brand', h('img', { src: '/icons/icon-192.png', alt: '' }), h('span', 'My Grill Friend', h('small', 'Staff'))), h('ul', t.map(([id, n, ic]) => h('li', h('a.tab', { href: '#' + id, 'aria-current': id === r ? 'page' : null }, icon(ic), n)))));
+  const t = TABS[S.kind], r = t ? route() : S.kind; document.body.classList.toggle('solo', !t); document.body.classList.toggle('few', !!t && t.length < 3);
+  if (t) $('#tabs').replaceChildren(h('div.brand', h('img', { src: '/icons/icon-192.png', alt: '' }), h('span', 'My Grill Friend', h('small', 'Staff'))), h('ul', { style: '--n:' + t.length }, t.map(([id, n, ic]) => h('li', h('a.tab', { href: '#' + id, 'aria-current': id === r ? 'page' : null }, icon(ic), n)))));
   const y = shown === r ? scrollY : 0; view.replaceChildren(...(t ? t.find((x) => x[0] === r)[3]() : S.kind === 'shop' ? viewShop() : viewJoin()).filter(Boolean)); shown = r; scrollTo(0, y);
 }
 hooks.closed = () => { if (held && !typing()) render(); };

@@ -161,18 +161,28 @@ async function dropPunch(c, b) { await c.db.batch([c.db.prepare('UPDATE punches 
 async function setShop(c, b) { if (typeof b.lat !== 'number' || typeof b.lng !== 'number' || Math.abs(b.lat) > 90 || Math.abs(b.lng) > 180) throw new Bad('Couldn’t read this phone’s location.'); await c.db.batch([c.db.prepare("INSERT INTO settings (k, v) VALUES ('shop', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(JSON.stringify({ lat: b.lat, lng: b.lng })), log(c, 'Set the shop’s location')]); return { ok: true }; }
 
 // ---------- What each kind of sign-in gets to see ----------
+// Regular staff get the bare minimum: their own clock, coming shifts and tasks, and the stock list. Nothing about anyone else, and no hours or pay.
+async function staffState(c, date, mon) {
+  const db = c.db, id = c.me.id, [shifts, tasks, ticks, stock, mine, shop] = await Promise.all([
+    all(db.prepare('SELECT id, date, start, end, note FROM shifts WHERE person_id = ? AND date BETWEEN ? AND ? ORDER BY date, start').bind(id, date, addDays(date, 27))),
+    all(db.prepare('SELECT id, title, notes, kind, weekday FROM tasks WHERE active = 1 AND (person_id IS NULL OR person_id = ?) ORDER BY created').bind(id)),
+    all(db.prepare("SELECT x.task_id, x.period, x.at, x.person_id = ? AS mine FROM ticks x JOIN tasks t ON t.id = x.task_id AND t.active = 1 AND (t.person_id IS NULL OR t.person_id = ?) WHERE x.period = CASE t.kind WHEN 'weekly' THEN ? ELSE ? END").bind(id, id, mon, date)),
+    all(db.prepare('SELECT id, name, category, state FROM stock WHERE active = 1 ORDER BY category, name COLLATE NOCASE')),
+    all(db.prepare('SELECT in_at, out_at, brk_at, brk_min, missing FROM punches WHERE person_id = ? AND removed = 0 AND in_at > ? AND (missing = 1 OR out_at IS NULL) ORDER BY in_at').bind(id, c.now - 28 * DAY)), db.prepare("SELECT 1 x FROM settings WHERE k = 'shop'").first()]);
+  return { kind: 'staff', now: c.now, me: { name: c.me.name }, shifts, tasks, ticks, stock, mine, shopSet: !!shop };
+}
 async function state(c) {
   if (!c.session) return { kind: 'none' }; const db = c.db, date = dateOf(c.now), mon = mondayOf(date);
   const [people, open] = await Promise.all([all(db.prepare('SELECT id, name, role, pin IS NOT NULL AS ready FROM people WHERE active = 1 ORDER BY name COLLATE NOCASE')), all(db.prepare('SELECT person_id, in_at, brk_at FROM punches WHERE in_at > ? AND ' + OPEN).bind(c.now - 16 * HOUR))]);
   if (c.session.kind === 'shop') return { kind: 'shop', now: c.now, people: people.map((p) => { const o = open.find((x) => x.person_id === p.id); return { id: p.id, name: p.name, ready: !!p.ready, on: o ? (o.brk_at ? 'break' : 'in') : '' }; }) };
-  const boss = c.me.role === 'manager', [shifts, tasks, ticks, stock, mine, shop] = await Promise.all([
+  if (c.me.role !== 'manager') return staffState(c, date, mon);
+  const [shifts, tasks, ticks, stock, mine, shop] = await Promise.all([
     all(db.prepare('SELECT id, person_id, date, start, end, note FROM shifts WHERE date BETWEEN ? AND ? ORDER BY date, start').bind(addDays(mon, -28), addDays(mon, 62))),
-    all(boss ? db.prepare('SELECT id, title, notes, kind, weekday, person_id FROM tasks WHERE active = 1 ORDER BY created') : db.prepare('SELECT id, title, notes, kind, weekday, person_id FROM tasks WHERE active = 1 AND (person_id IS NULL OR person_id = ?) ORDER BY created').bind(c.me.id)),
+    all(db.prepare('SELECT id, title, notes, kind, weekday, person_id FROM tasks WHERE active = 1 ORDER BY created')),
     all(db.prepare('SELECT x.task_id, x.period, x.person_id, x.at FROM ticks x JOIN tasks t ON t.id = x.task_id WHERE x.period = CASE t.kind WHEN \'weekly\' THEN ? ELSE ? END').bind(mon, date)),
     all(db.prepare('SELECT id, name, category, state, at, person_id FROM stock WHERE active = 1 ORDER BY category, name COLLATE NOCASE')),
     all(db.prepare('SELECT ' + FIELDS + ' FROM punches WHERE person_id = ? AND removed = 0 AND in_at >= ? ORDER BY in_at').bind(c.me.id, startOf(addDays(mon, -28)))), db.prepare("SELECT 1 x FROM settings WHERE k = 'shop'").first()]);
-  const seen = new Set(tasks.map((t) => t.id)), out = { kind: c.me.role, now: c.now, me: { id: c.me.id, name: c.me.name, rate: c.me.rate, rate_sat: c.me.rate_sat, rate_sun: c.me.rate_sun }, people: people.map((p) => ({ id: p.id, name: p.name })), shifts, tasks, ticks: ticks.filter((t) => seen.has(t.task_id)), stock, mine, shopSet: !!shop };
-  if (!boss) return out;
+  const seen = new Set(tasks.map((t) => t.id)), out = { kind: c.me.role, now: c.now, me: { id: c.me.id, name: c.me.name }, people: people.map((p) => ({ id: p.id, name: p.name })), shifts, tasks, ticks: ticks.filter((t) => seen.has(t.task_id)), stock, mine, shopSet: !!shop, main: 'https://sajedsiraj.github.io/MGF-Manager/index.html' };
   const [team, phones, devices, fix, came] = await Promise.all([all(db.prepare('SELECT id, name, role, rate, rate_sat, rate_sun, pin IS NOT NULL AS ready FROM people WHERE active = 1 ORDER BY name COLLATE NOCASE')), all(db.prepare('SELECT person_id, COUNT(*) n FROM sessions WHERE person_id IS NOT NULL GROUP BY person_id')), all(db.prepare("SELECT id, label, seen FROM sessions WHERE kind = 'shop' ORDER BY created")), all(db.prepare('SELECT ' + FIELDS + ' FROM punches WHERE removed = 0 AND (missing = 1 OR (out_at IS NULL AND in_at <= ?)) ORDER BY in_at').bind(c.now - 16 * HOUR)), all(db.prepare('SELECT DISTINCT person_id FROM punches WHERE removed = 0 AND in_at > ?').bind(c.now - 12 * HOUR))]);
   return Object.assign(out, { came: came.map((x) => x.person_id), team: team.map((p) => Object.assign(p, { ready: !!p.ready, phones: (phones.find((x) => x.person_id === p.id) || {}).n || 0 })), open, devices, fix, gone: Object.fromEntries((await all(db.prepare('SELECT id, name FROM people WHERE active = 0'))).map((p) => [p.id, p.name])) });
 }

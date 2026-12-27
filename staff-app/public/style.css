@@ -53,7 +53,7 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 
 #tabs { position: fixed; z-index: 21; left: 50%; bottom: max(14px, calc(var(--sb) - 6px)); transform: translateX(-50%); width: min(calc(100% - 28px), 440px); background: var(--glass); -webkit-backdrop-filter: saturate(190%) blur(24px); backdrop-filter: saturate(190%) blur(24px); border-radius: 34px; box-shadow: var(--shadow), inset 0 0 0 .5px var(--glass-line); padding: 4px; }
 #tabs .brand, #tabs .foot { display: none; }
-#tabs ul { list-style: none; display: grid; grid-template-columns: repeat(5, 1fr); }
+#tabs ul { list-style: none; display: grid; grid-template-columns: repeat(var(--n, 5), 1fr); }
 #tabs a.tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: 56px; border-radius: 30px; color: var(--ink); font-size: 11px; font-weight: 500; letter-spacing: 0; transition: background .2s, color .2s; }
 #tabs a.tab[aria-current="page"] { color: var(--tint); background: var(--fill); font-weight: 600; }
 #tabs a.tab:active { opacity: .6; }
@@ -351,3 +351,4 @@ body.solo #tabs { display: none; } body.solo #main { margin-left: 0; }
 .pad button { min-height: 62px; border-radius: 20px; background: var(--raised); font: 600 26px var(--round); display: grid; place-items: center; text-align: center; }
 .pad button:active { background: var(--fill2); }
 @media (min-width: 900px) { .savebar { bottom: 20px; max-width: 420px; } }
+@media (max-width: 899px) { body.few #tabs { width: 230px; } }
