@@ -15,3 +15,9 @@ CREATE TABLE IF NOT EXISTS stock (id TEXT PRIMARY KEY, name TEXT NOT NULL, categ
 CREATE TABLE IF NOT EXISTS stock_log (stock_id TEXT NOT NULL, state TEXT NOT NULL, person_id TEXT, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS log (at INTEGER NOT NULL, person_id TEXT, what TEXT NOT NULL);
+-- People who have signed up and are waiting for a manager to let them in.
+CREATE TABLE IF NOT EXISTS requests (hash TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, pin TEXT NOT NULL, salt TEXT NOT NULL, num TEXT NOT NULL, device TEXT, at INTEGER NOT NULL);
+-- The managers' side: sales, costs, till, planning. One row per list, with the last copies kept in case something goes wrong.
+CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, data TEXT NOT NULL, ver INTEGER NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS files_old (path TEXT NOT NULL, data TEXT NOT NULL, ver INTEGER NOT NULL, at INTEGER NOT NULL, person_id TEXT);
+CREATE INDEX IF NOT EXISTS files_old_p ON files_old (path, ver);

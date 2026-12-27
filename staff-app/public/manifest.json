@@ -1,7 +1,7 @@
 {
-  "name": "MGF Staff",
-  "short_name": "MGF Staff",
-  "description": "My Grill Friend staff: shifts, clocking in, tasks and stock",
+  "name": "My Grill Friend",
+  "short_name": "My Grill Friend",
+  "description": "My Grill Friend, Morley",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

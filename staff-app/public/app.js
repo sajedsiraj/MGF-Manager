@@ -1,8 +1,8 @@
-// My Grill Friend staff app: the screens. What each person may see or change is decided by the server.
-import { $, DMY, WD, WDM, action, addDays, area, ask, bg, clock, closeDialog, daysBetween, dot, empty, field, fmtDay, h, hooks, icon, input, iso, list, ls, money2, nowMs, perth, pick, plural, relDay, row, sec, seg, server, sheet, sheets, sum, toast, today, two, wdIndex, weekOf, when } from './ui.js';
+// My Grill Friend: the front page, what staff see, and the managers' team screens. The rest of the managers' side is in manage/. What each person may see or change is decided by the server.
+import { $, bigAmount, DMY, WD, WDM, action, addDays, area, ask, bg, clock, closeDialog, daysBetween, dot, empty, field, fmtDay, h, hooks, icon, input, iso, list, ls, money2, nowMs, perth, pick, plural, relDay, row, sec, seg, server, sheet, sheets, sum, toast, today, two, wdIndex, weekOf, when } from './ui.js';
 const MIN = 6e4, HOUR = 36e5, view = $('#view'), WDL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-let S = null, code = '', needPin = null, held = false, hours = {}, draft = {}, busy = false;
-const at = { week: null, hweek: null, team: 'hours', low: false, find: '' };
+let S = null, step = '', code = '', needPin = null, held = false, hours = {}, draft = {}, busy = false;
+const at = { week: null, hweek: null, team: 'now', low: false, find: '' };
 
 // ---------- Talking to the server ----------
 async function call(name, body) {
@@ -11,7 +11,10 @@ async function call(name, body) {
   if (r.status === 401 && name !== 'state') { S = { kind: 'none' }; render(true); }
   if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.'); return j;
 }
-async function refresh() { const j = await call('state'); if (j.now) server.skew = j.now - Date.now(); S = j; render(); }
+async function refresh() {
+  const j = await call('state'), was = S && S.kind; if (j.now) server.skew = j.now - Date.now(); S = j;
+  if (was === 'waiting' && TABS[j.kind]) return welcome(); render(true === (was !== j.kind && !!was));
+}
 // For sheets: gives back nothing when it worked, or the words to show when it didn't.
 const save = (name, body, done) => async () => { try { const b = typeof body === 'function' ? body() : body; if (typeof b === 'string') return b; const r = await call(name, b); hours = {}; await refresh().catch(() => {}); if (done) typeof done === 'string' ? toast(done) : done(r); } catch (e) { return e.message; } };
 const quick = async (name, body, done) => { const m = await save(name, body, done)(); if (m) toast(m); return !m; };
@@ -68,12 +71,12 @@ const shiftsOn = (d) => S.shifts.filter((s) => s.date === d);
 const doneTick = (t) => S.ticks.find((x) => x.task_id === t.id && x.period === (t.kind === 'weekly' ? weekOf(today()) : today()));
 const dueToday = () => S.tasks.filter((t) => t.kind === 'daily' || (t.kind === 'weekly' && (t.weekday === wdIndex(today()) || (t.weekday < wdIndex(today()) && !doneTick(t)))));
 const shiftRow = (s, go) => row({ t: nameOf(s.person_id), s: s.note || null, v: span(s), vs: dur(shiftMin(s)), cls: s.person_id === S.me.id ? 'mine' : '', go });
-function viewToday() {
+function teamNow() {
   const d = today(), on = shiftsOn(d), due = dueToday(), left = due.filter((t) => !doneTick(t)).length, taskSec = due.length ? sec('Tasks today', list(due.map(taskRow)), { foot: left ? plural(left, 'task') + ' left.' : 'All done.' }) : null;
   const low = S.stock.filter((x) => x.state === 'low' || x.state === 'out'), last = Math.max(0, ...S.stock.map((x) => x.at || 0)), late = on.filter((s) => { const m = (nowMs() - Date.parse(s.date + 'T' + s.start + ':00Z') + 8 * HOUR) / MIN; return m > 10 && m < shiftMin(s) && !S.came.includes(s.person_id); });
   const alone = S.team.length < 5 && !S.team.some((p) => p.role === 'staff');
-  return [title('Today', fmtDay(d, { weekday: 'long', day: 'numeric', month: 'long' })),
-    alone ? h('div.banner', h('div', h('b', 'Add your staff'), h('p', 'Give each person a code so they can sign in.')), h('button.btn', { type: 'button', onclick: () => { at.team = 'people'; go('team'); } }, 'Start')) : null,
+  return [S.requests.length ? sec('Wants to join', list(S.requests.map((q) => row({ dot: '--tint', t: q.name, s: 'Number ' + q.num + (q.device ? ', on ' + (/^[AEIOaeio]|^iP/.test(q.device) ? 'an ' : 'a ') + q.device : ''), v: 'Check', go: () => openRequest(q) })))) : null,
+    alone ? h('div.banner', h('div', h('b', 'Add your staff'), h('p', 'They sign up on their phone and you let them in here. Or add them yourself.')), h('button.btn', { type: 'button', onclick: () => { at.team = 'people'; render(true); } }, 'Start')) : null,
     S.fix.length ? sec('Needs fixing', list(S.fix.map((p) => row({ t: nameOf(p.person_id), s: 'Didn’t clock out. In at ' + at12(p.in_at) + ', ' + relDay(dayAt(p.in_at)).toLowerCase(), v: 'Fix', go: () => openPunch(p) })))) : null,
     sec('Working now', S.open.length ? list(S.open.map((o) => row({ dot: o.brk_at ? '--tint' : '--up', t: nameOf(o.person_id), s: o.brk_at ? 'On a break since ' + at12(o.brk_at) : null, v: dur(fl(nowMs()) - fl(o.in_at)), vs: 'since ' + at12(o.in_at) }))) : empty('', 'Nobody is clocked in.')),
     late.length ? sec('Not in yet', list(late.map((s) => row({ dot: '--down', t: nameOf(s.person_id), s: 'Shift started at ' + clock(s.start) })))) : null,
@@ -165,7 +168,7 @@ async function share(H, w) {
 
 // ---------- Team ----------
 function viewTeam() {
-  return [title('Team'), seg([['hours', 'Hours'], ['people', 'People']], at.team, (v) => { at.team = v; render(); }, 'Show')].concat(at.team === 'hours' ? teamHours() : [
+  return [title('Team'), seg([['now', 'Now'], ['hours', 'Hours'], ['people', 'People']], at.team, (v) => { at.team = v; render(); }, 'Show')].concat(at.team === 'now' ? teamNow() : at.team === 'hours' ? teamHours() : [
     ...[['Staff', 'staff'], ['Managers', 'manager']].map(([n, r]) => { const l = S.team.filter((p) => p.role === r); return sec(n, list(l.length ? l.map((p) => row({ t: p.name, s: p.phones ? 'Signed in on ' + plural(p.phones, 'phone') : p.ready ? 'Signed out' : 'Hasn’t signed in yet', v: r === 'staff' ? (p.rate == null ? 'No pay rate' : money2(p.rate) + '/h') : null, soft: true, go: () => openPerson(p) })) : h('div.empty', 'Nobody here yet.'), action(r === 'staff' ? 'Add someone' : 'Add a manager', () => openPerson({ role: r }), 'plus'))); }),
     sec('Shop phone or tablet', list(S.devices.map((x) => row({ t: x.label || 'Device', s: 'Last used ' + relDay(dayAt(x.seen)).toLowerCase(), v: 'Remove', soft: true, go: async () => { if (await ask('Remove this device?', 'Nobody will be able to clock in on it.', 'Remove')) quick('signOut', { session: x.id }, 'Removed'); } })), action('Set up a device', async () => { quick('invite', { shop: true }, (r) => showCode(r.code, null)); }, 'plus')), { foot: 'It stays at the shop. People tap their name and enter their PIN to clock in.' }),
     sec('Clocking in on phones', list(row({ t: 'Shop location', s: S.shopSet ? 'Set. Clock-ins more than 150 m away are marked.' : 'Not set, so phones aren’t checked yet.', v: S.shopSet ? 'Change' : 'Set', soft: true, go: setShop })), { foot: 'Do this while you’re standing in the shop. Only the distance is kept, never where someone was.' })]);
@@ -188,16 +191,43 @@ function showCode(c, p) {
   sheet({ title: p ? 'Code for ' + p.name : 'Shop device code', body: [h('div', h('div.bigcode', nice), h('p.note', { style: 'text-align:center' }, p ? 'Works for 2 days. Send it only to ' + p.name + '.' : 'Works once, for 1 hour. On the shop device, open ' + location.host + ' and enter it.')), p ? h('button.btn.fill.wide', { type: 'button', onclick: async () => { if (navigator.share) { try { await navigator.share({ text }); } catch (e) {} } else { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch (e) { toast('Couldn’t copy it. Read the code out instead.'); } } } }, navigator.share ? 'Send code' : 'Copy message') : null, p ? h('p.note', 'On iPhone, they open the link in Safari, tap Share, then Add to Home Screen. The first time they open the new icon it asks for this code again.') : null] });
 }
 function openMe() {
-  const d = sheet({ title: S.me.name, body: [boss() ? list(row({ t: 'Sales, till and costs', s: 'The managers’ app', href: S.main })) : null, S.shopSet ? h('p.note', 'Your location is only checked when you clock in or out, to see how far you are from the shop. The app keeps the distance, not where you are.') : null, list(row({ t: 'Sign out', cls: 'action del', plain: true, go: async () => { if (await ask('Sign out?', 'You’ll need a new code from a manager to get back in.', 'Sign out')) { d.shut(); try { await call('leave'); S = { kind: 'none' }; code = ''; needPin = null; draft = {}; hours = {}; render(true); } catch (e) { toast(e.message); } } } }))] });
+  const d = sheet({ title: S.me.name, body: [boss() ? list(row({ t: 'Sales, till and costs', href: '/manage/' })) : null, S.shopSet ? h('p.note', 'Your location is only checked when you clock in or out, to see how far you are from the shop. The app keeps the distance, not where you are.') : null, list(row({ t: 'Sign out', cls: 'action del', plain: true, go: async () => { if (await ask('Sign out?', 'You’ll need a new code from a manager to get back in.', 'Sign out')) { d.shut(); try { await call('leave'); S = { kind: 'none' }; code = ''; needPin = null; draft = {}; hours = {}; render(true); } catch (e) { toast(e.message); } } } }))] });
 }
 
-// ---------- Signing in ----------
+// ---------- Signing up and signing in ----------
+const logo = () => h('img', { src: '/icons/icon-512.png', alt: '' });
+// One small form at a time. `go` returns nothing when it worked, or throws the words to show.
+function joinForm(o) {
+  const err = h('p.err', { role: 'alert', hidden: true }), b = h('button.btn.fill.wide', { type: 'submit' }, o.button);
+  return [h('form.join', { noValidate: true, autocomplete: 'off', oninput: () => { err.hidden = true; }, onsubmit: async (ev) => { ev.preventDefault(); if (b.disabled) return; err.hidden = true; b.disabled = true; try { await o.go(); } catch (e) { err.textContent = e.message; err.hidden = false; } b.disabled = false; } }, logo(), h('h1', o.title), h('p', o.text), o.fields, err, b, o.back ? h('button.link', { type: 'button', onclick: () => { step = ''; code = ''; needPin = null; render(true); } }, 'Back') : null)];
+}
+const codeInput = (o) => { const i = input(o); i.setAttribute('aria-label', o.placeholder); i.className = 'code' + (o.type === 'password' ? ' short' : o.maxLength === 40 ? ' name' : ''); return i; }, pinInput = () => codeInput({ type: 'password', inputMode: 'numeric', maxLength: 4, placeholder: 'Pick a 4 number PIN', autocomplete: 'new-password' });
+async function joinWith(body) { const r = await call('join', body); if (r.need) { needPin = r.name; step = 'pin'; return render(true); } code = ''; needPin = null; step = ''; history.replaceState(null, '', location.pathname); await enter(); }
 function viewJoin() {
-  const c = input({ value: code, placeholder: 'Your code', maxLength: 12, autocapitalize: 'characters', spellcheck: false, 'aria-label': 'Your code' }), pin = input({ type: 'password', inputMode: 'numeric', maxLength: 4, placeholder: 'Pick 4 numbers', autocomplete: 'new-password', 'aria-label': 'Pick a PIN' }), err = h('p.err', { role: 'alert', hidden: true }), b = h('button.btn.fill.wide', { type: 'submit' }, needPin ? 'Save PIN' : 'Continue'); c.className = 'code'; pin.className = 'code short';
-  const f = h('form.join', { noValidate: true, onsubmit: async (ev) => { ev.preventDefault(); if (b.disabled) return; code = needPin ? code : c.value.trim(); err.hidden = true; if (!code) return; b.disabled = true;
-    try { const r = await call('join', needPin ? { code, pin: pin.value } : { code }); if (r.need) { needPin = r.name; return render(true); } code = ''; needPin = null; history.replaceState(null, '', location.pathname); await refresh(); render(true); } catch (e) { err.textContent = e.message; err.hidden = false; } b.disabled = false; } },
-    h('img', { src: '/icons/icon-192.png', alt: '' }), h('h1', needPin ? 'Hi ' + needPin : 'My Grill Friend staff'), h('p', needPin ? 'Pick a PIN. You’ll use it to clock in on the shop phone or tablet.' : 'Enter the code your manager gave you.'), needPin ? pin : c, err, b);
-  return [f];
+  if (step === 'pin') { const p = pinInput(); return joinForm({ title: 'Hi ' + needPin, text: 'Pick a PIN. You’ll use it to clock in at the shop.', fields: p, button: 'Continue', back: true, go: () => joinWith({ code, pin: p.value }) }); }
+  if (step === 'code') { const c = codeInput({ value: code, placeholder: 'Your code', maxLength: 12, autocapitalize: 'characters', spellcheck: false }); return joinForm({ title: 'Enter your code', text: 'A manager can give you one.', fields: c, button: 'Continue', back: true, go: async () => { code = c.value.trim(); if (!code) throw new Error('Enter your code.'); await joinWith({ code }); } }); }
+  if (step === 'up') { const n = codeInput({ placeholder: 'Your first name', maxLength: 40, autocapitalize: 'words', spellcheck: false }), p = pinInput(); return joinForm({ title: 'Sign up', text: 'Your name and a PIN for clocking in.', fields: [n, p], button: 'Sign up', back: true, go: async () => { await call('askJoin', { name: n.value, pin: p.value }); step = ''; await refresh(); } }); }
+  return [h('div.join', logo(), h('h1', 'My Grill Friend'), h('p', 'Sign up to get started.'), h('div.btns', h('button.btn.fill', { type: 'button', onclick: () => { step = 'up'; render(true); } }, 'Sign up'), h('button.btn', { type: 'button', onclick: () => { step = 'code'; render(true); } }, 'I have a code')))];
+}
+const viewWaiting = () => [h('div.join', logo(), h('h1', 'Almost there, ' + S.name), h('p', 'Show a manager this number and they’ll let you in.'), h('div.num', S.num), h('p', 'This page opens by itself once they do.'), h('button.link', { type: 'button', onclick: async () => { if (await ask('Cancel this sign up?', '', 'Cancel it', 'Keep waiting')) { try { await call('unask'); await refresh(); } catch (e) { toast(e.message); } } } }, 'Start again'))];
+function openRequest(q) {
+  let who = (S.team.find((p) => p.name.toLowerCase() === q.name.toLowerCase()) || {}).id || '', role = 'staff'; const pickRow = h('select', { 'aria-label': 'Who is it?', onchange: () => { who = pickRow.value; show(); } }, h('option', { value: '' }, 'Someone new'), S.team.map((p) => h('option', { value: p.id }, p.name))), face = h('span'), roles = h('div.sec', seg([['staff', 'Staff'], ['manager', 'Manager']], role, (v) => { role = v; show(); }, 'Role')), foot = h('p.note'); pickRow.value = who;
+  const show = () => { face.textContent = pickRow.selectedOptions[0].textContent; roles.hidden = !!who; const m = who ? byId(S.team, who).role === 'manager' : role === 'manager'; foot.textContent = m ? 'Managers see everything: sales, costs, the till and everyone’s pay.' : 'Staff only see their own shifts and tasks, the stock list, and a till count.'; }; show();
+  const d = sheet({ title: q.name, body: [h('div', h('div.bigcode', q.num), h('p.note', { style: 'text-align:center' }, 'Only let them in if their phone shows this number.')), h('div.list', h('div.row.f.when', h('span', 'Who is it?'), h('span.pillval', face, pickRow))), roles, foot, list(row({ t: 'Turn away', cls: 'action del', plain: true, go: () => d.shut(quick('turnAway', { id: q.id }, 'Turned away')) }))],
+    save: { text: 'Let in', go: save('letIn', () => ({ id: q.id, role, person: who || undefined }), (r) => { const p = byId(S.team, r.id); toast(q.name + ' is in'); if (p && p.role === 'staff' && p.rate == null) setTimeout(() => { if (!sheets.length) openPerson(p); }, 420); }) } });
+}
+
+// ---------- Till, for staff ----------
+// They can count it and say what's low. Nothing about what was there before, what was taken out, or whether it adds up.
+const NOTES = [100, 50, 20, 10, 5, 2, 1, .5, .2, .1, .05], coin = (v) => (v >= 1 ? '$' + v : Math.round(v * 100) + 'c');
+function viewTill() {
+  return [title('Till'), h('button.btn.fill.wide', { type: 'button', onclick: openCount }, 'Count the till'), sec('Running low', h('div.card', h('div.lows', { role: 'group', 'aria-label': 'Running low' }, NOTES.slice(1).reverse().map((v) => { const k = coin(v), on = S.low.includes(k), b = h('button', { type: 'button', 'aria-pressed': String(on), onclick: async () => { b.setAttribute('aria-pressed', String(!on)); if (!await quick('tillLow', { coin: k, on: !on })) b.setAttribute('aria-pressed', String(on)); } }, k); return b; }))), { foot: S.low.length ? 'Tap it again once it’s topped up.' : 'Tap any coins or notes that are running low.' })];
+}
+function openCount() {
+  const n = {}, amt = bigAmount(''), note = input({ placeholder: 'Anything missing or odd', maxLength: 140 }); let mode = 'coins', d; amt.input.readOnly = true;
+  const by = h('div.list', NOTES.map((v) => { const i = input({ inputMode: 'numeric', placeholder: '0', maxLength: 4, 'aria-label': 'Number of ' + coin(v) }), t = h('span'), up = (x) => { n[v] = Math.max(0, Math.min(9999, x)); t.textContent = n[v] ? money2(n[v] * v) : ''; amt.set(Math.round(sum(NOTES, (k) => k * 100 * (n[k] || 0))) / 100); }, st = (k) => () => { up((n[v] || 0) + k); i.value = n[v] || ''; d.touch(); }; i.addEventListener('input', () => { i.value = i.value.replace(/\D/g, ''); up(Number(i.value) || 0); });
+    return h('div.row.denom', h('b', coin(v)), h('button.step', { type: 'button', 'aria-label': 'One less ' + coin(v), onclick: st(-1) }, icon('minus')), i, h('button.step', { type: 'button', 'aria-label': 'One more ' + coin(v), onclick: st(1) }, icon('plus')), t); }));
+  d = sheet({ title: 'Count the till', tall: true, body: [amt.el, seg([['coins', 'Notes and coins'], ['total', 'Just the total']], mode, (v) => { mode = v; by.hidden = v !== 'coins'; amt.input.readOnly = v === 'coins'; if (v === 'total') amt.input.focus(); d.touch(); }, 'How to count'), by, h('div.list', field('Note', note))], save: { go: save('tillCount', () => { if (mode === 'total') return amt.value == null ? 'Enter the total.' : { amount: amt.value, note: note.value }; const c = {}; NOTES.forEach((v) => { if (n[v]) c[coin(v)] = n[v]; }); return Object.keys(c).length ? { coins: c, note: note.value } : 'Add the notes and coins you counted.'; }, 'Count saved. Thanks!') } });
 }
 
 // ---------- The shop phone or tablet ----------
@@ -217,23 +247,44 @@ function openPad(p) {
 }
 
 // ---------- Moving around ----------
-const TABS = { staff: [['today', 'Today', 'home', viewMine], ['stock', 'Stock', 'costs', viewStock]], manager: [['today', 'Today', 'home', viewToday], ['shifts', 'Shifts', 'cal', viewShifts], ['tasks', 'Tasks', 'check', viewTasks], ['stock', 'Stock', 'costs', viewStock], ['team', 'Team', 'people', viewTeam]] };
-const route = () => { const r = location.hash.slice(1), t = TABS[S && S.kind]; return t && t.some((x) => x[0] === r) ? r : 'today'; }, go = (r) => { if (route() === r) render(true); else location.hash = r; };
+const TABS = { staff: [['today', 'Today', 'home', viewMine], ['stock', 'Stock', 'costs', viewStock], ['till', 'Till', 'till', viewTill]], manager: [['home', 'Home', 'home', null], ['shifts', 'Shifts', 'cal', viewShifts], ['tasks', 'Tasks', 'check', viewTasks], ['stock', 'Stock', 'costs', viewStock], ['team', 'Team', 'people', viewTeam]] };
+const route = () => { const r = location.hash.slice(1), t = TABS[S && S.kind]; return t && t.some((x) => x[0] === r && x[3]) ? r : S && S.kind === 'manager' ? 'team' : 'today'; }, go = (r) => { if (route() === r) render(true); else location.hash = r; };
 const typing = () => { const a = document.activeElement; return a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
 let shown = '';
 function render(force) {
   if (!S) return; if (!force && (sheets.length || typing())) { held = true; return; } held = false;
-  const t = TABS[S.kind], r = t ? route() : S.kind; document.body.classList.toggle('solo', !t); document.body.classList.toggle('few', !!t && t.length < 3);
-  if (t) $('#tabs').replaceChildren(h('div.brand', h('img', { src: '/icons/icon-192.png', alt: '' }), h('span', 'My Grill Friend', h('small', 'Staff'))), h('ul', { style: '--n:' + t.length }, t.map(([id, n, ic]) => h('li', h('a.tab', { href: '#' + id, 'aria-current': id === r ? 'page' : null }, icon(ic), n)))));
-  const y = shown === r ? scrollY : 0; view.replaceChildren(...(t ? t.find((x) => x[0] === r)[3]() : S.kind === 'shop' ? viewShop() : viewJoin()).filter(Boolean)); shown = r; scrollTo(0, y);
+  const t = TABS[S.kind], r = t ? route() : S.kind; document.body.classList.toggle('solo', !t); document.body.classList.toggle('few3', !!t && t.length < 4);
+  if (t) $('#tabs').replaceChildren(h('div.brand', h('img', { src: '/icons/icon-192.png', alt: '' }), h('span', 'My Grill Friend', h('small', 'Staff'))), h('ul', { style: '--n:' + t.length }, t.map(([id, n, ic]) => h('li', h('a.tab', { href: id === 'home' ? '/manage/' : '#' + id, 'aria-current': id === r ? 'page' : null }, icon(ic), n)))));
+  const y = shown === r ? scrollY : 0; view.replaceChildren(...(t ? t.find((x) => x[0] === r)[3]() : S.kind === 'shop' ? viewShop() : S.kind === 'waiting' ? viewWaiting() : viewJoin()).filter(Boolean)); shown = r; scrollTo(0, y);
 }
 hooks.closed = () => { if (held && !typing()) render(); };
 view.addEventListener('focusout', () => setTimeout(() => { if (held) render(); }, 60));
-const readJoin = () => { const m = /^#join=([A-Za-z0-9]{8})$/.exec(location.hash); if (m) code = m[1].toUpperCase(); return !!m; };
+const readJoin = () => { const m = /^#join=([A-Za-z0-9]{8})$/.exec(location.hash); if (m) { code = m[1].toUpperCase(); step = 'code'; } return !!m; };
+
+// ---------- The opening ----------
+const splashMade = $('#splash').cloneNode(true), calm = matchMedia('(prefers-reduced-motion: reduce)').matches; let splash = $('#splash'), splashFrom = performance.now(), skip = null;
+splash.addEventListener('pointerdown', () => skip && skip());
+function replay(hello) { if (splash) splash.remove(); splash = splashMade.cloneNode(true); splash.querySelector('.hello').textContent = hello || ''; splash.addEventListener('pointerdown', () => skip && skip()); document.body.append(splash); splashFrom = performance.now(); }
+// Waits for the animation to finish (or a tap), then fades it away.
+const played = () => new Promise((ok) => { const t = setTimeout(ok, Math.max(0, (calm ? 600 : 2350) - (performance.now() - splashFrom))); skip = () => { clearTimeout(t); ok(); }; });
+function lift() { const e = splash; splash = null; if (e) { e.classList.add('off'); setTimeout(() => e.remove(), 420); } }
+// Staff stay here. Managers go through to their side, with the logo still up until it loads.
+const goesOn = () => S.kind === 'manager' && !/^#(shifts|tasks|stock|team)$/.test(location.hash);
+async function welcome() { sheets.slice().forEach(closeDialog); replay(S.me ? 'Welcome, ' + S.me.name : ''); if (!goesOn()) render(true); await played(); if (goesOn()) return location.replace('/manage/'); lift(); }
+async function enter() { const j = await call('state'); if (j.now) server.skew = j.now - Date.now(); S = j; await welcome(); }
 addEventListener('hashchange', () => { if (readJoin()) { if (S && S.kind === 'none') render(true); return; } shown = ''; render(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh().catch(() => {}); });
-setInterval(() => { if (!document.hidden && S && S.kind !== 'none') refresh().catch(() => {}); }, 60000);
-setInterval(() => { if (S && (S.kind === 'shop' || (S.kind !== 'none' && route() === 'today'))) render(); }, 15000);
+setInterval(() => { if (!document.hidden && S && TABS[S.kind] || S && S.kind === 'shop') refresh().catch(() => {}); }, 60000);
+setInterval(() => { if (!document.hidden && S && S.kind === 'waiting') refresh().catch(() => {}); }, 4000);
+setInterval(() => { if (S && (S.kind === 'shop' || (TABS[S.kind] && ['today', 'team'].includes(route())))) render(); }, 15000);
+addEventListener('pageshow', (ev) => { if (ev.persisted) location.reload(); });
 readJoin();
-async function start() { try { await refresh(); } catch (e) { view.replaceChildren(h('div.empty', h('b', 'Couldn’t load'), e.message), h('button.btn', { type: 'button', onclick: start }, 'Try again')); } }
+async function start() {
+  try { const j = await call('state'); if (j.now) server.skew = j.now - Date.now(); S = j; if (S.me) splash && (splash.querySelector('.hello').textContent = 'Hi ' + S.me.name); if (!goesOn()) render(true); await played(); if (goesOn()) return location.replace('/manage/'); }
+  catch (e) { await played(); view.replaceChildren(h('div.empty', h('b', 'Couldn’t load'), e.message), h('button.btn', { type: 'button', onclick: () => { view.replaceChildren(); start(); } }, 'Try again')); }
+  lift();
+}
+// Moving between the team screens and the managers' side isn't opening the app, so no animation then.
+let opened = ''; try { opened = sessionStorage.getItem('opened'); sessionStorage.setItem('opened', '1'); } catch (e) {}
+if (opened && /^#(shifts|tasks|stock|team|till)$/.test(location.hash)) { splashFrom = -1e4; splash.remove(); splash = null; }
 start();

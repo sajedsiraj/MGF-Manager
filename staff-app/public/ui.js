@@ -147,4 +147,11 @@ function when(label, type, value, optional) {
   return { el: h('div.row.f.when', h('span', label), pill, clear), get value() { return inp.value; } };
 }
 
-export { $, DMY, ICONS, WD, WDM, action, addDays, area, ask, bg, clock, closeDialog, count, daysBetween, dot, empty, field, fig, fmtDay, h, hooks, icon, input, iso, list, ls, money, money2, newId, nowMs, pct, perth, pick, plural, relDay, row, sec, seg, server, sheet, sheets, stat, stats, sum, toDate, toast, today, two, wdIndex, weekOf, when };
+const parseMoney = (s) => { const t = String(s).replace(/[$,\s]/g, ''); return /^\d*\.?\d*$/.test(t) && /\d/.test(t) ? Math.round(Number(t) * 100) / 100 : null; };
+function bigAmount(value) {
+  const inp = input({ inputMode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount in dollars', value: value || '' });
+  const ghost = h('b', { 'aria-hidden': 'true' }), fit = () => { ghost.textContent = inp.value || '0.00'; }; inp.maxLength = 10; inp.addEventListener('input', fit); fit();
+  return { el: h('label.amt', h('span', '$'), h('div', ghost, inp)), input: inp, get value() { return parseMoney(inp.value); }, set(v) { inp.value = v ? v.toFixed(2) : ''; fit(); } };
+}
+
+export { $, bigAmount, parseMoney, DMY, ICONS, WD, WDM, action, addDays, area, ask, bg, clock, closeDialog, count, daysBetween, dot, empty, field, fig, fmtDay, h, hooks, icon, input, iso, list, ls, money, money2, newId, nowMs, pct, perth, pick, plural, relDay, row, sec, seg, server, sheet, sheets, stat, stats, sum, toDate, toast, today, two, wdIndex, weekOf, when };

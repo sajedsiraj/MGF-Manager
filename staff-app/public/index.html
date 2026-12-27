@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>MGF Staff</title>
+<title>My Grill Friend</title>
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" type="image/png" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/icons/icon-180.png">
@@ -11,12 +11,21 @@
 <meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="MGF Staff">
+<meta name="apple-mobile-web-app-title" content="My Grill Friend">
 <meta name="format-detection" content="telephone=no">
+<link rel="preload" as="image" href="/icons/heart.png">
+<link rel="preload" as="image" href="/icons/letters.png">
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body class="solo">
+<div id="splash" aria-hidden="true">
+<div class="embers"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="mark"><span class="glow"></span>
+<svg viewBox="0 0 512 512"><defs><mask id="draw" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512"><path pathLength="100" d="M104 226C60 205 52 112 108 74C160 42 226 64 229 142C258 84 330 42 390 60C452 84 456 190 415 246C378 302 232 358 204 408C188 444 214 466 236 452C254 440 260 424 252 402"/></mask></defs><image class="heart" href="/icons/heart.png" width="512" height="512" mask="url(#draw)"/></svg>
+<img class="letters" src="/icons/letters.png" alt=""><span class="shine"></span></div>
+<p class="name">My Grill Friend</p><p class="hello"></p>
+</div>
 <div id="statusbar"></div>
 <nav id="tabs" aria-label="Main"></nav>
 <main id="main"><div id="view"></div></main>

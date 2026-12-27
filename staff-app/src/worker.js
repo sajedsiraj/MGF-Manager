@@ -1,5 +1,5 @@
 // My Grill Friend staff app: the server. Every request is checked here, never in the page.
-// Three kinds of sign-in: a staff phone, a manager phone, and the shop device (which can only clock people in and out with their PIN).
+// Three kinds of sign-in: a staff phone (bare minimum), a manager phone (everything), and the shop device (which can only clock people in and out with their PIN).
 const MIN = 6e4, HOUR = 36e5, DAY = 864e5, COOKIE = '__Host-mgf';
 const perth = (ms) => new Date(ms + 8 * HOUR).toISOString();                 // Perth never changes its clocks
 const dateOf = (ms) => perth(ms).slice(0, 10), addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
@@ -51,6 +51,16 @@ async function join(c, b) {
   q.push(c.db.prepare('INSERT INTO log (at, person_id, what) VALUES (?, ?, ?)').bind(c.now, inv.person_id, inv.kind === 'shop' ? 'Shop device set up' : 'Signed in on a phone')); await c.db.batch(q);
   c.cookie = COOKIE + '=' + token + '; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=' + 180 * 86400; return { ok: true };
 }
+// Signing up only asks. Nobody gets in until a manager says yes, and the number shown on both phones proves whose request it is.
+const PHONE = (token) => COOKIE + '=' + token + '; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=' + 180 * 86400;
+async function askJoin(c, b) {
+  if (c.session) throw new Bad('You’re already signed in.', 409); const name = text(b.name, 40, 'name', true), pin = pinOk(b.pin), key = 'ask:' + c.ip;
+  await limit(c, key, 12, HOUR, 'Too many tries. Wait an hour, or ask a manager for a code.'); await failed(c, key); await c.db.prepare('DELETE FROM requests WHERE at < ? OR hash = ?').bind(c.now - 3 * DAY, c.hash || '').run();
+  if ((await c.db.prepare('SELECT COUNT(*) n FROM requests').first()).n >= 40) throw new Bad('Too many people are waiting. Ask a manager for a code.', 429);
+  const token = random(32), salt = random(12), num = String(100 + crypto.getRandomValues(new Uint16Array(1))[0] % 900);
+  await c.db.prepare('INSERT INTO requests (hash, id, name, pin, salt, num, device, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(await sha('session:' + token), newId(), name, await pinHash(c.env, salt, pin), salt, num, c.device, c.now).run(); c.cookie = PHONE(token); return { ok: true };
+}
+async function unask(c) { if (c.hash) await c.db.prepare('DELETE FROM requests WHERE hash = ?').bind(c.hash).run(); return { ok: true }; }
 async function leave(c) { await c.db.prepare('DELETE FROM sessions WHERE hash = ?').bind(c.session.hash).run(); c.cookie = COOKIE + '=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0'; return { ok: true }; }
 
 const OPEN = 'out_at IS NULL AND missing = 0 AND removed = 0';
@@ -101,7 +111,39 @@ async function stockCheck(c, b) {
   return { ok: true, saved: rows.length };
 }
 
+// Staff can count the till and say which coins and notes are low. They are never sent any amounts back.
+const COINS = ['5c', '10c', '20c', '50c', '$1', '$2', '$5', '$10', '$20', '$50'], WORTH = { '5c': 5, '10c': 10, '20c': 20, '50c': 50, $1: 100, $2: 200, $5: 500, $10: 1000, $20: 2000, $50: 5000, $100: 10000 };
+async function changeTill(c, change) {
+  for (let i = 0; i < 6; i++) {
+    const f = await c.db.prepare("SELECT data, ver FROM files WHERE path = 'till-data.json'").first(), d = f ? JSON.parse(f.data) : {}; for (const l of ['counts', 'outs', 'low', 'ins']) if (!Array.isArray(d[l])) d[l] = []; change(d); if (await putFile(c, 'till-data.json', JSON.stringify(d), f ? f.ver : 0)) return;
+  } throw new Bad('Someone else is saving. Try again.', 409);
+}
+async function tillCount(c, b) {
+  let a = b.amount, coins = null; if (b.coins != null) { if (typeof b.coins !== 'object' || Array.isArray(b.coins)) throw new Bad('Check the coins.'); coins = {}; let t = 0; for (const [k, n] of Object.entries(b.coins)) { if (!Object.hasOwn(WORTH, k) || !Number.isInteger(n) || n < 0 || n > 9999) throw new Bad('Check the coins.'); if (n) { coins[k] = n; t += n * WORTH[k]; } } a = t / 100; }
+  if (typeof a !== 'number' || !(a >= 0 && a <= 100000)) throw new Bad('Check the amount.'); const note = text(b.note, 140, 'note'), at = perth(c.now), e = { id: 't' + newId(), date: at.slice(0, 10), time: at.slice(11, 16), person: c.me.name, amount: Math.round(a * 100) / 100, note }; if (coins) e.coins = coins;
+  await changeTill(c, (d) => { d.counts.push(e); }); return { ok: true };
+}
+async function tillLow(c, b) { const k = oneOf(b.coin, COINS, 'coin'), id = 'low-' + k; await changeTill(c, (d) => { d.low = d.low.filter((x) => x.id !== id); if (b.on) d.low.push({ id, date: dateOf(c.now), person: c.me.name }); }); return { ok: true }; }
+
 // ---------- Managers only ----------
+const LISTS = ['till-data.json', 'expenses-live.json', 'events-live.json', 'menu-todo.json', 'shopping-list.json', 'video-ideas.json'];
+// Saves only if nobody else has saved since, so two phones can't wipe each other's changes. The copy it replaces is kept.
+async function putFile(c, path, data, ver) {
+  if (!ver) return (await c.db.prepare('INSERT OR IGNORE INTO files (path, data, ver, at) VALUES (?, ?, 1, ?)').bind(path, data, c.now).run()).meta.changes > 0;
+  const r = await c.db.batch([c.db.prepare('INSERT INTO files_old (path, data, ver, at, person_id) SELECT path, data, ver, ?, ? FROM files WHERE path = ? AND ver = ?').bind(c.now, c.me.id, path, ver), c.db.prepare('UPDATE files SET data = ?, ver = ver + 1, at = ? WHERE path = ? AND ver = ?').bind(data, c.now, path, ver), c.db.prepare('DELETE FROM files_old WHERE path = ? AND ver < ?').bind(path, ver - 200)]); return r[1].meta.changes > 0;
+}
+async function fileGet(c, b) {
+  const path = oneOf(b.path, LISTS.concat('sales'), 'list'), v = await c.db.prepare('SELECT ver FROM files WHERE path = ?').bind(path).first(); if (!v) return { ver: 0, data: {} }; if (b.have === v.ver) return { ver: v.ver, same: true };
+  const f = await c.db.prepare('SELECT data, ver FROM files WHERE path = ?').bind(path).first(); return { raw: '{"ver":' + f.ver + ',"data":' + f.data + '}' };
+}
+async function filePut(c, b) { const path = oneOf(b.path, LISTS, 'list'); if (!b.data || typeof b.data !== 'object' || Array.isArray(b.data)) throw new Bad('Something was missing.'); if (!await putFile(c, path, JSON.stringify(b.data), Number(b.ver) || 0)) throw new Bad('Someone else saved first.', 409); return { ok: true }; }
+async function letIn(c, b) {
+  const q = await c.db.prepare('SELECT * FROM requests WHERE id = ? AND at > ?').bind(String(b.id), c.now - 3 * DAY).first(); if (!q) throw new Bad('That request is gone.', 404); const role = b.person ? null : oneOf(b.role, ['staff', 'manager'], 'role'); let who;
+  if (b.person) who = await person(c, b.person); else { if ((await all(c.db.prepare('SELECT name FROM people WHERE active = 1'))).some((p) => p.name.toLowerCase() === q.name.toLowerCase())) throw new Bad(q.name + ' is already on the team. Choose them under “Who is it?”.', 409); who = { id: newId(), name: q.name }; }
+  const took = await c.db.prepare('DELETE FROM requests WHERE id = ?').bind(q.id).run(); if (!took.meta.changes) throw new Bad('That request is gone.', 404);
+  await c.db.batch([b.person ? c.db.prepare('UPDATE people SET pin = ?, salt = ? WHERE id = ?').bind(q.pin, q.salt, who.id) : c.db.prepare('INSERT INTO people (id, name, role, pin, salt, created) VALUES (?, ?, ?, ?, ?, ?)').bind(who.id, q.name, role, q.pin, q.salt, c.now), c.db.prepare("INSERT INTO sessions (hash, id, person_id, kind, label, created, seen) VALUES (?, ?, ?, 'phone', ?, ?, ?)").bind(q.hash, newId(), who.id, q.device, c.now, c.now), log(c, 'Let ' + who.name + ' in' + (role ? ' as ' + role : ' on another phone'))]); return { ok: true, id: who.id };
+}
+async function turnAway(c, b) { await c.db.batch([c.db.prepare('DELETE FROM requests WHERE id = ?').bind(String(b.id)), log(c, 'Turned a sign-up away')]); return { ok: true }; }
 async function savePerson(c, b) {
   const name = text(b.name, 40, 'name', true), role = oneOf(b.role, ['staff', 'manager'], 'role'), r = [rate(b.rate), rate(b.rate_sat), rate(b.rate_sun)];
   if ((await all(c.db.prepare('SELECT id, name FROM people WHERE active = 1'))).some((p) => p.id !== b.id && p.name.toLowerCase() === name.toLowerCase())) throw new Bad('Someone called ' + name + ' is already on the team. Add an initial.');
@@ -163,16 +205,16 @@ async function setShop(c, b) { if (typeof b.lat !== 'number' || typeof b.lng !==
 // ---------- What each kind of sign-in gets to see ----------
 // Regular staff get the bare minimum: their own clock, coming shifts and tasks, and the stock list. Nothing about anyone else, and no hours or pay.
 async function staffState(c, date, mon) {
-  const db = c.db, id = c.me.id, [shifts, tasks, ticks, stock, mine, shop] = await Promise.all([
+  const db = c.db, id = c.me.id, [shifts, tasks, ticks, stock, mine, shop, till] = await Promise.all([
     all(db.prepare('SELECT id, date, start, end, note FROM shifts WHERE person_id = ? AND date BETWEEN ? AND ? ORDER BY date, start').bind(id, date, addDays(date, 27))),
     all(db.prepare('SELECT id, title, notes, kind, weekday FROM tasks WHERE active = 1 AND (person_id IS NULL OR person_id = ?) ORDER BY created').bind(id)),
     all(db.prepare("SELECT x.task_id, x.period, x.at, x.person_id = ? AS mine FROM ticks x JOIN tasks t ON t.id = x.task_id AND t.active = 1 AND (t.person_id IS NULL OR t.person_id = ?) WHERE x.period = CASE t.kind WHEN 'weekly' THEN ? ELSE ? END").bind(id, id, mon, date)),
     all(db.prepare('SELECT id, name, category, state FROM stock WHERE active = 1 ORDER BY category, name COLLATE NOCASE')),
-    all(db.prepare('SELECT in_at, out_at, brk_at, brk_min, missing FROM punches WHERE person_id = ? AND removed = 0 AND in_at > ? AND (missing = 1 OR out_at IS NULL) ORDER BY in_at').bind(id, c.now - 28 * DAY)), db.prepare("SELECT 1 x FROM settings WHERE k = 'shop'").first()]);
-  return { kind: 'staff', now: c.now, me: { name: c.me.name }, shifts, tasks, ticks, stock, mine, shopSet: !!shop };
+    all(db.prepare('SELECT in_at, out_at, brk_at, brk_min, missing FROM punches WHERE person_id = ? AND removed = 0 AND in_at > ? AND (missing = 1 OR out_at IS NULL) ORDER BY in_at').bind(id, c.now - 28 * DAY)), db.prepare("SELECT 1 x FROM settings WHERE k = 'shop'").first(), db.prepare("SELECT data FROM files WHERE path = 'till-data.json'").first()]);
+  return { kind: 'staff', low: ((till && JSON.parse(till.data).low) || []).map((x) => String(x.id).slice(4)).filter((x) => COINS.includes(x)), now: c.now, me: { name: c.me.name }, shifts, tasks, ticks, stock, mine, shopSet: !!shop };
 }
 async function state(c) {
-  if (!c.session) return { kind: 'none' }; const db = c.db, date = dateOf(c.now), mon = mondayOf(date);
+  if (!c.session) { const q = c.hash && await c.db.prepare('SELECT name, num FROM requests WHERE hash = ? AND at > ?').bind(c.hash, c.now - 3 * DAY).first(); return q ? { kind: 'waiting', name: q.name, num: q.num } : { kind: 'none' }; } const db = c.db, date = dateOf(c.now), mon = mondayOf(date);
   const [people, open] = await Promise.all([all(db.prepare('SELECT id, name, role, pin IS NOT NULL AS ready FROM people WHERE active = 1 ORDER BY name COLLATE NOCASE')), all(db.prepare('SELECT person_id, in_at, brk_at FROM punches WHERE in_at > ? AND ' + OPEN).bind(c.now - 16 * HOUR))]);
   if (c.session.kind === 'shop') return { kind: 'shop', now: c.now, people: people.map((p) => { const o = open.find((x) => x.person_id === p.id); return { id: p.id, name: p.name, ready: !!p.ready, on: o ? (o.brk_at ? 'break' : 'in') : '' }; }) };
   if (c.me.role !== 'manager') return staffState(c, date, mon);
@@ -182,40 +224,45 @@ async function state(c) {
     all(db.prepare('SELECT x.task_id, x.period, x.person_id, x.at FROM ticks x JOIN tasks t ON t.id = x.task_id WHERE x.period = CASE t.kind WHEN \'weekly\' THEN ? ELSE ? END').bind(mon, date)),
     all(db.prepare('SELECT id, name, category, state, at, person_id FROM stock WHERE active = 1 ORDER BY category, name COLLATE NOCASE')),
     all(db.prepare('SELECT ' + FIELDS + ' FROM punches WHERE person_id = ? AND removed = 0 AND in_at >= ? ORDER BY in_at').bind(c.me.id, startOf(addDays(mon, -28)))), db.prepare("SELECT 1 x FROM settings WHERE k = 'shop'").first()]);
-  const seen = new Set(tasks.map((t) => t.id)), out = { kind: c.me.role, now: c.now, me: { id: c.me.id, name: c.me.name }, people: people.map((p) => ({ id: p.id, name: p.name })), shifts, tasks, ticks: ticks.filter((t) => seen.has(t.task_id)), stock, mine, shopSet: !!shop, main: 'https://sajedsiraj.github.io/MGF-Manager/index.html' };
-  const [team, phones, devices, fix, came] = await Promise.all([all(db.prepare('SELECT id, name, role, rate, rate_sat, rate_sun, pin IS NOT NULL AS ready FROM people WHERE active = 1 ORDER BY name COLLATE NOCASE')), all(db.prepare('SELECT person_id, COUNT(*) n FROM sessions WHERE person_id IS NOT NULL GROUP BY person_id')), all(db.prepare("SELECT id, label, seen FROM sessions WHERE kind = 'shop' ORDER BY created")), all(db.prepare('SELECT ' + FIELDS + ' FROM punches WHERE removed = 0 AND (missing = 1 OR (out_at IS NULL AND in_at <= ?)) ORDER BY in_at').bind(c.now - 16 * HOUR)), all(db.prepare('SELECT DISTINCT person_id FROM punches WHERE removed = 0 AND in_at > ?').bind(c.now - 12 * HOUR))]);
-  return Object.assign(out, { came: came.map((x) => x.person_id), team: team.map((p) => Object.assign(p, { ready: !!p.ready, phones: (phones.find((x) => x.person_id === p.id) || {}).n || 0 })), open, devices, fix, gone: Object.fromEntries((await all(db.prepare('SELECT id, name FROM people WHERE active = 0'))).map((p) => [p.id, p.name])) });
+  const seen = new Set(tasks.map((t) => t.id)), out = { kind: c.me.role, now: c.now, me: { id: c.me.id, name: c.me.name }, people: people.map((p) => ({ id: p.id, name: p.name })), shifts, tasks, ticks: ticks.filter((t) => seen.has(t.task_id)), stock, mine, shopSet: !!shop };
+  const [team, phones, devices, fix, came, requests] = await Promise.all([all(db.prepare('SELECT id, name, role, rate, rate_sat, rate_sun, pin IS NOT NULL AS ready FROM people WHERE active = 1 ORDER BY name COLLATE NOCASE')), all(db.prepare('SELECT person_id, COUNT(*) n FROM sessions WHERE person_id IS NOT NULL GROUP BY person_id')), all(db.prepare("SELECT id, label, seen FROM sessions WHERE kind = 'shop' ORDER BY created")), all(db.prepare('SELECT ' + FIELDS + ' FROM punches WHERE removed = 0 AND (missing = 1 OR (out_at IS NULL AND in_at <= ?)) ORDER BY in_at').bind(c.now - 16 * HOUR)), all(db.prepare('SELECT DISTINCT person_id FROM punches WHERE removed = 0 AND in_at > ?').bind(c.now - 12 * HOUR)), all(db.prepare('SELECT id, name, num, device, at FROM requests WHERE at > ? ORDER BY at').bind(c.now - 3 * DAY))]);
+  return Object.assign(out, { requests, came: came.map((x) => x.person_id), team: team.map((p) => Object.assign(p, { ready: !!p.ready, phones: (phones.find((x) => x.person_id === p.id) || {}).n || 0 })), open, devices, fix, gone: Object.fromEntries((await all(db.prepare('SELECT id, name FROM people WHERE active = 0'))).map((p) => [p.id, p.name])) });
 }
 
 const ACTIONS = {
-  state: ['anyone', state], join: ['anyone', join], leave: ['signedin', leave], shopPunch: ['shop', shopPunch], punch: ['person', punch], tick: ['person', tick], stockCheck: ['person', stockCheck],
+  state: ['anyone', state], join: ['anyone', join], askJoin: ['anyone', askJoin], unask: ['anyone', unask], tillCount: ['person', tillCount], tillLow: ['person', tillLow],
+  fileGet: ['manager', fileGet], filePut: ['manager', filePut], letIn: ['manager', letIn], turnAway: ['manager', turnAway], leave: ['signedin', leave], shopPunch: ['shop', shopPunch], punch: ['person', punch], tick: ['person', tick], stockCheck: ['person', stockCheck],
   savePerson: ['manager', savePerson], removePerson: ['manager', removePerson], invite: ['manager', invite], signOut: ['manager', signOut], saveShift: ['manager', saveShift], dropShift: ['manager', dropShift], copyWeek: ['manager', copyWeek], saveTask: ['manager', saveTask], dropTask: ['manager', dropTask],
   saveStock: ['manager', saveStock], dropStock: ['manager', dropStock], hours: ['manager', hours], savePunch: ['manager', savePunch], dropPunch: ['manager', dropPunch], setShop: ['manager', setShop]
 };
 const allowed = { anyone: () => true, signedin: (c) => !!c.session, shop: (c) => !!c.session && c.session.kind === 'shop', person: (c) => !!c.me, manager: (c) => !!c.me && c.me.role === 'manager' };
 
-const HEADERS = { 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()', 'Strict-Transport-Security': 'max-age=31536000', 'X-Robots-Tag': 'noindex, nofollow' };
-const reply = (body, status, cookie) => { const h = new Headers(HEADERS); h.set('Content-Type', 'application/json'); h.set('Cache-Control', 'no-store'); if (cookie) h.append('Set-Cookie', cookie); return new Response(JSON.stringify(body), { status: status || 200, headers: h }); };
+const HEADERS = { 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; style-src-attr 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()', 'Strict-Transport-Security': 'max-age=31536000', 'X-Robots-Tag': 'noindex, nofollow' };
+const reply = (body, status, cookie) => { const h = new Headers(HEADERS); h.set('Content-Type', 'application/json'); h.set('Cache-Control', 'no-store'); if (cookie) h.append('Set-Cookie', cookie); return new Response(body.raw || JSON.stringify(body), { status: status || 200, headers: h }); };
 
+async function whoIs(c, req) {
+  const m = new RegExp('(?:^|; )' + COOKIE + '=([0-9a-f]{64})').exec(req.headers.get('Cookie') || ''); if (!m) return;
+  c.hash = await sha('session:' + m[1]); c.session = await c.db.prepare('SELECT * FROM sessions WHERE hash = ? AND seen > ?').bind(c.hash, c.now - 180 * DAY).first();
+  if (c.session && c.session.person_id) { c.me = await c.db.prepare('SELECT * FROM people WHERE id = ? AND active = 1').bind(c.session.person_id).first(); if (!c.me) c.session = null; }
+  if (c.session && c.now - c.session.seen > DAY) { await c.db.prepare('UPDATE sessions SET seen = ? WHERE hash = ?').bind(c.now, c.hash).run(); c.cookie = PHONE(m[1]); }
+}
 async function api(req, env, url) {
   const a = Object.hasOwn(ACTIONS, url.pathname.slice(5)) ? ACTIONS[url.pathname.slice(5)] : null; if (!a) return reply({ error: 'Not found.' }, 404); if (req.method !== 'POST') return reply({ error: 'Not allowed.' }, 405);
   // Only this app's own page may call the server.
   if (req.headers.get('Origin') !== url.origin || !(req.headers.get('Content-Type') || '').startsWith('application/json')) return reply({ error: 'Not allowed.' }, 403);
-  const raw = await req.text(); if (raw.length > 50000) return reply({ error: 'That’s too much at once.' }, 413); let b; try { b = JSON.parse(raw || '{}'); } catch (e) { b = null; } if (!b || typeof b !== 'object' || Array.isArray(b)) return reply({ error: 'Something was missing.' }, 400);
-  const ua = req.headers.get('User-Agent') || '', c = { env, db: env.DB, now: Date.now(), ip: req.headers.get('CF-Connecting-IP') || 'local', device: /iPad/.test(ua) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Macintosh/.test(ua) ? 'Mac or iPad' : /Windows/.test(ua) ? 'Windows' : 'Browser', session: null, me: null, cookie: null };
-  const m = new RegExp('(?:^|; )' + COOKIE + '=([0-9a-f]{64})').exec(req.headers.get('Cookie') || '');
-  if (m) {
-    c.session = await c.db.prepare('SELECT * FROM sessions WHERE hash = ? AND seen > ?').bind(await sha('session:' + m[1]), c.now - 180 * DAY).first();
-    if (c.session && c.session.person_id) { c.me = await c.db.prepare('SELECT * FROM people WHERE id = ? AND active = 1').bind(c.session.person_id).first(); if (!c.me) c.session = null; }
-    if (c.session && c.now - c.session.seen > DAY) { await c.db.prepare('UPDATE sessions SET seen = ? WHERE hash = ?').bind(c.now, c.session.hash).run(); c.cookie = COOKIE + '=' + m[1] + '; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=' + 180 * 86400; }
-  }
+  const raw = await req.text(); if (raw.length > (url.pathname === '/api/filePut' ? 1500000 : 50000)) return reply({ error: 'That’s too much at once.' }, 413); let b; try { b = JSON.parse(raw || '{}'); } catch (e) { b = null; } if (!b || typeof b !== 'object' || Array.isArray(b)) return reply({ error: 'Something was missing.' }, 400);
+  const ua = req.headers.get('User-Agent') || '', c = { env, db: env.DB, now: Date.now(), ip: req.headers.get('CF-Connecting-IP') || 'local', device: /iPad/.test(ua) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Macintosh/.test(ua) ? 'Mac or iPad' : /Windows/.test(ua) ? 'Windows' : 'Browser', session: null, me: null, cookie: null, hash: null };
+  await whoIs(c, req);
   if (!allowed[a[0]](c)) return reply({ error: c.session ? 'Only a manager can do that.' : 'Sign in first.' }, c.session ? 403 : 401);
   return reply(await a[1](c, b), 200, c.cookie);
 }
+const decodeURIComponentSafe = (p) => { try { return decodeURIComponent(p); } catch (e) { return p; } };
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (url.pathname.startsWith('/api/')) { try { return await api(req, env, url); } catch (e) { if (e instanceof Bad) return reply({ error: e.message }, e.status); console.error(e.stack || e); return reply({ error: 'Something went wrong. Try again.' }, 500); } }
-    const r = await env.ASSETS.fetch(req), h = new Headers(r.headers); for (const k in HEADERS) h.set(k, HEADERS[k]); if (!/^\/icons\//.test(url.pathname)) h.set('Cache-Control', 'no-cache'); return new Response(r.body, { status: r.status, headers: h });
+    // The managers' side is only handed to managers. Everyone else lands on the front page.
+    if (/^\/manage(\/|$)/i.test(decodeURIComponentSafe(url.pathname))) { const c = { db: env.DB, now: Date.now(), session: null, me: null }; await whoIs(c, req); if (!c.me || c.me.role !== 'manager') return new Response(null, { status: 302, headers: { ...HEADERS, Location: '/', 'Cache-Control': 'no-store' } }); if (url.pathname === '/manage') return new Response(null, { status: 302, headers: { ...HEADERS, Location: '/manage/', 'Cache-Control': 'no-store' } }); }
+    const r = await env.ASSETS.fetch(req), h = new Headers(r.headers); for (const k in HEADERS) h.set(k, HEADERS[k]); if (!/^\/icons\//.test(url.pathname)) h.set('Cache-Control', /^\/manage/.test(url.pathname) ? 'private, no-cache' : 'no-cache'); return new Response(r.body, { status: r.status, headers: h });
   }
 };
