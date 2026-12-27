@@ -1,0 +1,31 @@
+/* ---------- The opening ---------- */
+#splash { position: fixed; inset: 0; z-index: 60; overflow: hidden; color: #FFFAF2; touch-action: manipulation; }
+#splash .back { position: absolute; inset: 0; background: #0B0807; }
+#splash .fx { position: absolute; inset: 0; width: 100%; height: 100%; }
+#splash .mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding-bottom: 5vh; }
+#splash .mark { width: min(64vw, 38vh, 300px); aspect-ratio: 1; will-change: transform; }
+#splash .beat, #splash .beat > * { display: block; width: 100%; height: 100%; }
+#splash.hit .beat { animation: beat .72s cubic-bezier(.3,0,.2,1); }
+#splash .name { width: max-content; font: 700 29px/36px ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", sans-serif; letter-spacing: -.01em; margin: 14px 0 0; white-space: nowrap; }
+#splash .name span { display: inline-block; opacity: 0; transform: translateY(16px); }
+#splash.named .name span { opacity: 1; transform: none; transition: opacity .4s ease calc(var(--i) * 22ms), transform .55s cubic-bezier(.2,.9,.25,1.15) calc(var(--i) * 22ms); }
+#splash .hello { min-height: 24px; margin: 4px 0 0; color: #F5B02E; font: 600 17px/24px -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", sans-serif; opacity: 0; }
+#splash.named .hello { opacity: 1; transition: opacity .5s ease .4s; }
+#splash.still .name span, #splash.still .hello { opacity: 1; transform: none; }
+#splash.off { pointer-events: none; }
+#splash.off .back { opacity: 0; transition: opacity .5s ease .08s; }
+#splash.off .name, #splash.off .hello { opacity: 0; transition: opacity .2s ease; }
+#splash.carry .name { opacity: 1; }
+#splash.gone { opacity: 0; transition: opacity .34s ease; }
+@keyframes beat { 0%, 100% { transform: none; } 26% { transform: scale(1.1); } 54% { transform: scale(.975); } 76% { transform: scale(1.02); } }
+/* The page waits underneath, and its own logo stays hidden until the flying one arrives. */
+.opening body { overflow: hidden; }
+.opening #view > *, .opening #tabs { opacity: 0; }
+.landing .join > .logo, .landing .join > .brandname, .landing .title .avatar img, .landing #tabs .brand img { visibility: hidden; }
+.landing #tabs { animation: fade .4s ease .25s backwards; }
+.landing #view > *, .landing .join > :not(.logo) { animation: up .5s cubic-bezier(.2,.8,.25,1) .32s backwards; }
+.landing #view > .join { animation: none; }
+.landing #view > :nth-child(2) { animation-delay: .37s; } .landing #view > :nth-child(3) { animation-delay: .42s; } .landing #view > :nth-child(n+4) { animation-delay: .47s; }
+@keyframes up { from { opacity: 0; transform: translateY(18px); } }
+@keyframes fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #splash .name span, #splash .hello { opacity: 1; transform: none; } }

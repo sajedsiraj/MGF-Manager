@@ -1,4 +1,3 @@
-const lift = () => { const b = document.getElementById('boot'); if (b) { b.classList.add('off'); setTimeout(() => b.remove(), 400); } };
 (async function () {
   'use strict';
   // ---------- Small helpers ----------
@@ -65,13 +64,15 @@ const lift = () => { const b = document.getElementById('boot'); if (b) { b.class
   const view = $('#view');
   // Everything here comes from the server, which only answers managers. Anyone else is sent back to the front page.
   const out = () => { if (!stores.some((x) => x.q.length)) wipe(); location.replace('/'); return new Promise(() => {}); };
-  const wipe = () => { try { Object.keys(localStorage).filter((k) => k.startsWith('mgf-') && k !== 'mgf-theme').forEach((k) => localStorage.removeItem(k)); } catch (e) {} };
+  const wipe = () => { try { Object.keys(localStorage).filter((k) => k.startsWith('mgf-') && k !== 'mgf-theme').forEach((k) => localStorage.removeItem(k)); } catch (e) {} try { caches.delete('mgf'); } catch (e) {} };
   async function call(name, body) {
     const res = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), cache: 'no-store' });
     if (res.status === 401 || res.status === 403) return out(); const j = await res.json().catch(() => ({})); if (!res.ok) { const e = new Error(j.error || 'Something went wrong. Try again.'); e.status = res.status; throw e; } return j;
   }
   let D, salesVer = 0, TEAM = null; const stores = [];
-  try { const [f, t] = await Promise.all([call('fileGet', { path: 'sales' }), call('state').catch(() => null)]); D = f.data; salesVer = f.ver; TEAM = t; } catch (e) {}
+  // The last sales numbers are kept on this phone, so opening is quick and only a new version is downloaded. Signing out removes them.
+  const kept = { get: async () => { try { const r = await (await caches.open('mgf')).match('/kept-sales'); return r ? await r.json() : null; } catch (e) { return null; } }, set: async (v) => { try { await (await caches.open('mgf')).put('/kept-sales', new Response(JSON.stringify(v))); } catch (e) {} } };
+  try { const k = await kept.get(), [f, t] = await Promise.all([call('fileGet', { path: 'sales', have: k ? k.ver : undefined }), call('state').catch(() => null)]); if (f.same && k) D = k.data; else { D = f.data; kept.set({ ver: f.ver, data: f.data }); } salesVer = f.ver; TEAM = t; } catch (e) {}
   if (!D || !D.abacus) { view.replaceChildren(h('div.empty', h('b', 'Couldn’t load the numbers'), 'Check your connection and try again.'), h('button.btn', { type: 'button', onclick: () => location.reload() }, 'Try again')); return; }
   const AB = D.abacus.days, NO = D.nextorder.days, ABW = D.abacus.weeks, through = D.through, firstDay = D.firstMonday;
   const loadedDay = today(), thisMonday = weekOf(loadedDay);
@@ -514,16 +515,21 @@ const lift = () => { const b = document.getElementById('boot'); if (b) { b.class
   }
   // ---------- The team, in short. The full screens are on the front page's side ----------
   const teamName = (id) => (TEAM.people.find((p) => p.id === id) || {}).name || 'Someone';
-  const joinBanner = () => (TEAM && TEAM.requests.length ? h('div.banner', h('div', h('b', TEAM.requests.length === 1 ? TEAM.requests[0].name + ' wants to join' : TEAM.requests.length + ' people want to join'), h('p', 'Check it’s really them, then let them in.')), h('a.btn.fill', { href: '/#team' }, 'Check')) : null);
+  function joinBanner() {
+    if (!TEAM) return null; const q = TEAM.requests, f = TEAM.fixes.length, a = TEAM.away.filter((x) => x.state === 'asked').length, n = q.length + f + a; if (!n) return null;
+    const what = [f ? plural(f, 'time') + ' to check' : '', a ? plural(a, 'time off request') : ''].filter(Boolean).join(' and ');
+    return h('div.banner', h('div', h('b', q.length === 1 ? q[0].name + ' wants to join' : q.length ? q.length + ' people want to join' : what[0].toUpperCase() + what.slice(1)), h('p', q.length ? (what ? 'Also ' + what + '.' : 'Check it’s really them, then let them in.') : 'Your staff are waiting for an answer.')), h('a.btn.fill', { href: '/#team' }, 'Check'));
+  }
+  const workday = () => new Date(Date.now() + 4 * 36e5).toISOString().slice(0, 10);      // Perth time, and the work day runs until 4am
   function teamSec() {
-    if (!TEAM) return null; const on = TEAM.open, shifts = TEAM.shifts.filter((s) => s.date === today()), low = TEAM.stock.filter((x) => x.state === 'low' || x.state === 'out'), t = (id) => h('span.cal', { style: 'height:46px' }, icon(id));
+    if (!TEAM) return null; const on = TEAM.open, shifts = TEAM.shifts.filter((s) => s.date === workday()), low = TEAM.stock.filter((x) => x.state === 'low' || x.state === 'out'), t = (id) => h('span.cal', { style: 'height:46px' }, icon(id));
     return sec('Team', list(
       row({ lead: t('people'), t: on.length ? plural(on.length, 'person', 'people') + ' working now' : 'Nobody is clocked in', s: on.length ? on.map((o) => teamName(o.person_id) + (o.brk_at ? ' (on a break)' : '')).join(', ') : null, v: TEAM.fix.length ? count(TEAM.fix.length) + ' to fix' : null, soft: true, href: '/#team' }),
       row({ lead: t('cal'), t: 'Shifts', s: shifts.length ? 'Today: ' + [...new Set(shifts.map((s) => teamName(s.person_id)))].join(', ') : 'None today', clip: true, href: '/#shifts' }),
       row({ lead: t('check'), t: 'Tasks', href: '/#tasks' }),
       row({ lead: t('costs'), t: 'Stock', s: low.length ? low.map((x) => x.name).join(', ') : null, clip: true, v: low.length ? count(low.length) + ' low' : null, soft: true, href: '/#stock' })));
   }
-  const loadTeam = () => call('state').then((j) => { const was = JSON.stringify([TEAM && TEAM.requests, TEAM && TEAM.open, TEAM && TEAM.stock, TEAM && TEAM.shifts, TEAM && TEAM.fix]); TEAM = j; if (route === 'today' && was !== JSON.stringify([j.requests, j.open, j.stock, j.shifts, j.fix])) changed(); }).catch(() => {});
+  const loadTeam = () => call('state').then((j) => { const was = JSON.stringify([TEAM && TEAM.fixes, TEAM && TEAM.away, TEAM && TEAM.requests, TEAM && TEAM.open, TEAM && TEAM.stock, TEAM && TEAM.shifts, TEAM && TEAM.fix]); TEAM = j; if (route === 'today' && was !== JSON.stringify([j.fixes, j.away, j.requests, j.open, j.stock, j.shifts, j.fix])) changed(); }).catch(() => {});
 
   function viewToday() {
     const t = today(), c = lastCount(), since = tillSince(c), put = tillSince(c, 'ins'), R = rosterAt(weekOf(t)), i = wdIndex(t);
@@ -997,7 +1003,7 @@ const lift = () => { const b = document.getElementById('boot'); if (b) { b.class
       const st = busy ? 'Updating…' : w ? plural(w, 'change') + ' waiting' : fail ? 'No connection' : 'Up to date';
       box.replaceChildren(
         sec('Signed in', list(row({ t: TEAM ? TEAM.me.name : 'Manager', v: st, soft: true }), action('Check for updates', async () => { const ok = await syncAll(true); await loadTeam(); toast(ok ? 'Up to date' : 'No connection. Try again soon.'); }), row({ t: 'People and sign-ins', href: '/#team' }),
-          row({ t: 'Sign out', plain: true, cls: 'action del', go: async () => { if (waitingCount()) return toast('Some changes haven’t been sent yet. Try again when you have signal.'); if (await ask('Sign out?', 'You’ll need to sign up again, or get a code from another manager.', 'Sign out')) { try { await call('leave'); wipe(); location.replace('/'); } catch (e) { toast('No connection. Try again soon.'); } } } }))),
+          row({ t: 'Sign out', plain: true, cls: 'action del', go: async () => { if (waitingCount()) return toast('Some changes haven’t been sent yet. Try again when you have signal.'); if (await ask('Sign out?', 'Your PIN gets you back in on this phone.', 'Sign out')) { try { await call('leave'); wipe(); Opening.mem('quiet', '1'); location.replace('/'); } catch (e) { toast('No connection. Try again soon.'); } } } }))),
         sec('Appearance', seg([['dark', 'Black'], ['light', 'Light'], ['auto', 'Match phone']], ls.get('mgf-theme') || 'dark', (v) => { ls.set('mgf-theme', v); applyTheme(); render(); }, 'Appearance')),
         sec('Numbers', list(['Dine in', 'Uber Eats', 'DoorDash'].map((k) => row({ t: k + ' up to', v: fmtDay(srcTo(k), Object.assign({ weekday: 'short' }, DMY)), soft: true })), ROSTER_ON && row({ t: 'Roster from', v: RO.length ? fmtDay(RO[RO.length - 1].from, DMY) : '—', soft: true })), { foot: 'My Grill Friend, Morley. Updates once a day from Abacus, Uber Eats, DoorDash and website order emails. Uber Eats only sends its numbers once a week, on Monday.' }));
     };
@@ -1048,4 +1054,4 @@ const lift = () => { const b = document.getElementById('boot'); if (b) { b.class
   setInterval(() => { if (document.visibilityState === 'visible') loadTeam(); }, 60e3);
   addEventListener('pageshow', (ev) => { if (ev.persisted) location.reload(); });
   render();
-})().finally(lift);
+})().finally(() => { const q = (x) => document.querySelector(x); document.body.classList.remove('waiting'); return Opening.land(() => (innerWidth < 900 ? q('.title .avatar img') : q('#tabs .brand img'))); });

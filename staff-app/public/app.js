@@ -1,7 +1,9 @@
 // My Grill Friend: the front page, what staff see, and the managers' team screens. The rest of the managers' side is in manage/. What each person may see or change is decided by the server.
 import { $, bigAmount, DMY, WD, WDM, action, addDays, area, ask, bg, clock, closeDialog, daysBetween, dot, empty, field, fmtDay, h, hooks, icon, input, iso, list, ls, money2, nowMs, perth, pick, plural, relDay, row, sec, seg, server, sheet, sheets, sum, toast, today, two, wdIndex, weekOf, when } from './ui.js';
 const MIN = 6e4, HOUR = 36e5, view = $('#view'), WDL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-let S = null, step = '', code = '', needPin = null, held = false, hours = {}, draft = {}, busy = false;
+let S = null, step = '', code = '', needPin = null, held = false, hours = {}, draft = {}, busy = false, pressing = false, landing = false;
+// The shop trades past midnight, so a work day runs until 4am.
+const workday = () => perth(nowMs() - 4 * 36e5).slice(0, 10);
 const at = { week: null, hweek: null, team: 'now', low: false, find: '' };
 
 // ---------- Talking to the server ----------
@@ -12,11 +14,11 @@ async function call(name, body) {
   if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.'); return j;
 }
 async function refresh() {
-  const j = await call('state'), was = S && S.kind; if (j.now) server.skew = j.now - Date.now(); S = j;
-  if (was === 'waiting' && TABS[j.kind]) return welcome(); render(true === (was !== j.kind && !!was));
+  const j = await call('state'), was = S && S.kind, before = S && JSON.stringify({ ...S, now: 0 }); if (j.now) server.skew = j.now - Date.now(); S = j;
+  if (was === 'waiting' && TABS[j.kind]) return welcome(); if (was && was !== j.kind) { step = ''; return render(true); } if (before !== JSON.stringify({ ...j, now: 0 })) render();
 }
 // For sheets: gives back nothing when it worked, or the words to show when it didn't.
-const save = (name, body, done) => async () => { try { const b = typeof body === 'function' ? body() : body; if (typeof b === 'string') return b; const r = await call(name, b); hours = {}; await refresh().catch(() => {}); if (done) typeof done === 'string' ? toast(done) : done(r); } catch (e) { return e.message; } };
+const save = (name, body, done) => async () => { try { const b = typeof body === 'function' ? body() : body; if (typeof b === 'string') return b; const r = await call(name, b); hours = {}; await refresh().catch(() => {}); render(); if (done) typeof done === 'string' ? toast(done) : done(r); } catch (e) { return e.message; } };
 const quick = async (name, body, done) => { const m = await save(name, body, done)(); if (m) toast(m); return !m; };
 
 // ---------- Words and sums ----------
@@ -44,39 +46,90 @@ const add = (label, go) => h('button.link', { type: 'button', onclick: go }, lab
 
 // ---------- Clocking in and out ----------
 const position = () => new Promise((ok) => { if (!S.shopSet || !navigator.geolocation) return ok(null); navigator.geolocation.getCurrentPosition((p) => ok({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), () => ok(null), { enableHighAccuracy: true, timeout: 9000, maximumAge: 30000 }); });
+const shiftEnd = (s) => Date.parse(s.date + 'T' + s.start + ':00Z') - 8 * HOUR + shiftMin(s) * MIN, shiftStart = (s) => Date.parse(s.date + 'T' + s.start + ':00Z') - 8 * HOUR;
+const when12 = (ms) => at12(ms) + (dayAt(ms) === today() ? '' : ' ' + relDay(dayAt(ms)).toLowerCase());
 async function doPunch(act, btn) {
-  if (busy) return; if (act === 'out' && !await ask('Clock out now?', 'Your finish time will be ' + at12(nowMs()) + '.', 'Clock out', 'Not yet', true)) return;
-  busy = true; const was = btn.textContent; btn.disabled = true; if (act === 'in' || act === 'out') btn.textContent = 'One moment…';
-  const geo = act === 'in' || act === 'out' ? await position() : null; busy = false;
-  if (!await quick('punch', { act, geo }, { in: 'You’re clocked in', out: 'You’re clocked out', break: 'Break started', back: 'Welcome back' }[act])) { btn.disabled = false; btn.textContent = was; }
+  if (busy) return; const p = S.mine.find(live);
+  if (act === 'out' && p) { const left = dueToday().filter((t) => !doneTick(t)).length; if (!await ask('Clock out now?', 'You’ve worked ' + dur(worked(p)) + ', finishing at ' + at12(nowMs()) + '.' + (left ? ' You still have ' + plural(left, 'task') + ' to tick off.' : ''), 'Clock out', 'Not yet', true)) return; }
+  busy = true; const was = btn.textContent, big = act === 'in' || act === 'out'; btn.disabled = true; btn.textContent = big ? (S.shopSet ? 'Checking you’re at the shop…' : 'One moment…') : was;
+  let r = null; try { r = await call('punch', { act, geo: big ? await position() : null }); await refresh().catch(() => {}); } catch (e) { toast(e.message); refresh().catch(() => {}); }
+  busy = false; if (!r) { btn.disabled = false; btn.textContent = was; } render();
+  if (r) toast({ in: 'You’re clocked in', out: 'You’re clocked out', break: 'Enjoy your break', back: 'Welcome back' }[act] + (r.where === 'away' ? '. It’s marked as away from the shop.' : r.where === 'off' && big ? '. Your location was off, so a manager may check.' : ''));
 }
+// Says one thing at a time: when you start, how long you've been on, or what you just worked.
 function clockCard() {
-  const p = S.mine.find(live), btn = (t, act, fill) => { const b = h('button.btn', { type: 'button', cls: fill ? 'fill' : '', onclick: () => doPunch(act, b) }, t); return b; };
-  if (!p) return h('div.card.clock', h('div', h('div.st', 'Not clocked in'), h('div.big', at12(nowMs()))), btn('Clock in', 'in', true));
-  return h('div.card.clock', h('div', h('div.st', { cls: p.brk_at ? 'brk' : 'on' }, p.brk_at ? 'On a break' : 'Clocked in'), h('div.big', p.brk_at ? dur(fl(nowMs()) - fl(p.brk_at)) : dur(worked(p))), h('div.cap', p.brk_at ? 'Break started at ' + at12(p.brk_at) : 'Since ' + at12(p.in_at) + (p.brk_min ? ', less ' + dur(p.brk_min) + ' break' : ''))), h('div.btns', btn(p.brk_at ? 'End break' : 'Start break', p.brk_at ? 'back' : 'break', !!p.brk_at), btn('Clock out', 'out', !p.brk_at)));
+  const p = S.mine.find(live), day = workday(), shifts = S.shifts.filter((s) => s.date === day && shiftEnd(s) > nowMs()), done = S.mine.filter((x) => x.out_at && !x.missing).sort((a, b) => a.out_at - b.out_at), last = done[done.length - 1], next = shifts.find((s) => !last || shiftStart(s) > last.out_at - 30 * MIN);
+  const btn = (t, act, fill) => { const b = h('button.btn', { type: 'button', cls: fill ? 'fill' : '', onclick: () => doPunch(act, b) }, t); return b; }, card = (cls, st, big, cap, ...rest) => h('div.card.clock', { id: 'clock' }, h('div', h('div.st', { cls }, st), h('div.big', { cls: /–/.test(big) ? 'long' : '' }, big), cap ? h('div.cap', cap) : null), rest), brk = (x) => (x.brk_min ? ', less a ' + dur(x.brk_min) + ' break' : '');
+  if (p) {
+    const mineNow = shifts[0] || S.shifts.find((s) => s.date === day), over = nowMs() - p.in_at > 12 * HOUR || (mineNow && nowMs() - shiftEnd(mineNow) > 90 * MIN && p.in_at < shiftEnd(mineNow));
+    return card(p.brk_at ? 'brk' : 'on', p.brk_at ? 'On your meal break' : 'Clocked in', p.brk_at ? dur(fl(nowMs()) - fl(p.brk_at)) : dur(worked(p)), p.brk_at ? 'Unpaid, since ' + when12(p.brk_at) : 'Since ' + when12(p.in_at) + brk(p) + (shifts[0] ? '. Shift ends at ' + clock(shifts[0].end) + '.' : ''),
+      over ? h('p.warn', 'Forgot to clock out? Clock out now, then fix the time under Your hours.') : !p.brk_at && !p.brk_min && worked(p) >= 300 ? h('p.warn', '5 hours in. Time for your meal break.') : null, h('div.btns', btn(p.brk_at ? 'End meal break' : 'Meal break', p.brk_at ? 'back' : 'break', !!p.brk_at), btn('Clock out', 'out', !p.brk_at)));
+  }
+  if (next) { const m = Math.ceil((shiftStart(next) - nowMs()) / MIN); return card('', next.note ? 'Your shift today, ' + next.note : 'Your shift today', span(next), m > 0 ? 'Starts in ' + dur(m) : m > -5 ? 'Starting now' : 'Started at ' + clock(next.start), btn('Clock in', 'in', true)); }
+  if (last) return card('on', 'Finished for today', dur(sum(done, worked)), done.length > 1 ? 'Across ' + done.length + ' clock-ins, last out at ' + at12(last.out_at) : at12(last.in_at) + ' to ' + at12(last.out_at) + brk(last), btn('Clock in again', 'in', false));
+  return card('', 'Not clocked in', at12(nowMs()), S.shifts.length ? 'You don’t have a shift today.' : null, btn('Clock in', 'in', true));
 }
 
 // ---------- What regular staff see ----------
 function viewMine() {
   const next = S.shifts, old = S.mine.filter(broken), due = dueToday(), left = due.filter((t) => !doneTick(t)).length, duties = S.tasks.filter((t) => t.kind === 'duty');
   return [title('Hi ' + S.me.name, fmtDay(today(), { weekday: 'long', day: 'numeric', month: 'long' })), clockCard(),
-    old.length ? h('div.banner', h('div', h('b', 'You didn’t clock out'), h('p', fmtDay(dayAt(old[0].in_at), WDM) + ', in at ' + at12(old[0].in_at) + '. Tell a manager when you finished so they can fix it.'))) : null,
-    sec('Your shifts', next.length ? list(next.map((s) => row({ t: relDay(s.date), s: s.note || null, v: span(s) }))) : list(h('div.empty', 'No shifts coming up.'))),
+    old.length ? h('div.banner', h('div', h('b', 'You didn’t clock out'), h('p', fmtDay(dayAt(old[0].in_at), WDM) + ', in at ' + at12(old[0].in_at) + '.')), S.asks.some((f) => f.punch_id === old[0].id) ? h('span.badge', 'Sent') : h('button.btn', { type: 'button', onclick: () => openFix(old[0]) }, 'Fix it')) : null,
+    sec('Your shifts', next.length ? list(next.map((s) => row({ t: s.date === workday() ? 'Today' : relDay(s.date), s: s.note || null, v: span(s) }))) : list(h('div.empty', 'No shifts coming up.'))),
+    list(row({ t: 'Your hours', s: S.asks.length ? plural(S.asks.length, 'fix', 'fixes') + ' waiting for a manager' : 'See your week or fix a time', go: openMine }), row({ t: 'Time off', s: awayLine(), go: openAway })), bell(),
     due.length ? sec('Your tasks', list(due.map(taskRow)), { foot: left ? plural(left, 'task') + ' left today.' : 'All done for today.' }) : null,
     duties.length ? sec('You look after', list(duties.map((t) => row({ t: t.title, s: t.notes || null })))) : null];
 }
 
+// ---------- Your own hours, fixing a time, and time off ----------
+const daySpan = (a, z) => fmtDay(a, WDM).replace(',', '') + (z > a ? ' – ' + fmtDay(z, WDM).replace(',', '') : ''), AWAY = { asked: 'Waiting', ok: 'Approved', no: 'Not approved' };
+const awayLine = () => { const n = S.away.filter((a) => a.state === 'asked').length, next = S.away.find((a) => a.state === 'ok'); return n ? plural(n, 'request') + ' waiting for a manager' : next ? 'You’re off ' + daySpan(next.start, next.end) : 'Tell us when you can’t work'; };
+function openMine() {
+  const mon = weekOf(today()); let w = mon; const box = h('div.sbox'), d = sheet({ title: 'Your hours', tall: true, body: box });
+  const draw = async () => {
+    const step = stepper(w, addDays(mon, -182), mon, (m) => { w = m; draw(); }), want = w; box.replaceChildren(step, empty('', 'Loading…')); let H; try { H = await call('myHours', { week: w }); } catch (e) { box.replaceChildren(step, empty('', e.message)); return; } if (want !== w || !d.open) return;
+    const wait = S.asks.filter((f) => weekOf(f.date) === w), fix = (p) => { d.shut(); openFix(p); };
+    box.replaceChildren(...[step, h('div.card', h('div.fig', h('div.lbl', 'Hours worked'), h('div.big', dur(sum(H.punches, worked))), h('div.cap', H.approved ? 'Approved by a manager.' : 'After meal breaks.'))),
+      H.punches.length ? sec('', list(H.punches.map((p) => { const ask = wait.find((f) => f.punch_id === p.id); return row({ t: relDay(dayAt(p.in_at)), s: [at12(p.in_at) + ' – ' + (p.out_at ? at12(p.out_at) : live(p) ? 'now' : 'didn’t clock out'), p.brk_min ? dur(p.brk_min) + ' break' : '', ask ? 'Fix sent' : ''].filter(Boolean).join(', '), v: broken(p) ? 'Fix' : dur(worked(p)), go: live(p) ? null : () => fix(p) }); })), { foot: 'Something wrong? Tap the day.' }) : empty('', 'No hours this week.'),
+      wait.length ? sec('Waiting for a manager', list(wait.map((f) => row({ t: fmtDay(f.date, WDM), s: t12(f.start) + ' – ' + t12(f.end) + (f.brk ? ', ' + dur(f.brk) + ' break' : ''), v: 'Take back', soft: true, plain: true, go: async () => { if (await quick('dropFix', { id: f.id }, 'Taken back')) draw(); } })))) : null, list(action('Add a shift I missed', () => fix({}), 'plus'))].filter(Boolean));
+  }; draw();
+}
+function openFix(p) {
+  const fresh = !p.id, on = fresh ? today() : dayAt(p.in_at), plan = fresh ? null : S.shifts.find((s) => s.date === on), date = when('Date', 'date', on), a = when('Start', 'time', fresh ? '16:00' : perth(p.in_at).slice(11, 16)), z = when('Finish', 'time', p.out_at ? perth(p.out_at).slice(11, 16) : plan ? plan.end : '22:00'), brk = input({ value: String(p.brk_min || 0), inputMode: 'numeric', maxLength: 3 }), note = input({ placeholder: 'What happened?', maxLength: 200 });
+  sheet({ title: fresh ? 'Add a shift' : 'Fix a time', body: [h('p.note', fresh ? 'For when you worked but didn’t clock in.' : 'Put in the times you really worked.'), h('div.list', date.el, a.el, z.el, field('Break, min', brk), field('Note', note)), h('p.note', 'A manager checks it before it counts.')], save: { text: 'Send', go: save('askFix', () => (/^\d{1,3}$/.test(brk.value.trim() || '0') ? { id: p.id, date: date.value, start: a.value, end: z.value, brk: Number(brk.value.trim() || 0), note: note.value } : 'The break needs to be a number of minutes.'), 'Sent to a manager') } });
+}
+function openAway() {
+  const a = when('First day', 'date', addDays(today(), 1)), z = when('Last day', 'date', addDays(today(), 1)), note = input({ placeholder: 'Optional', maxLength: 140 }); a.el.addEventListener('input', () => { if (z.value < a.value) z.set(a.value); });
+  const d = sheet({ title: 'Time off', body: [h('div.list', a.el, z.el, field('Reason', note)), S.away.length ? sec('Your days', list(S.away.map((x) => row({ dot: { asked: '--tint', ok: '--up', no: '--down' }[x.state], t: daySpan(x.start, x.end), s: x.note || null, v: AWAY[x.state], soft: true, plain: true, go: async () => { if (await ask(x.state === 'no' ? 'Remove this from your list?' : 'Take this back?', '', x.state === 'no' ? 'Remove' : 'Take it back')) d.shut(quick('dropAway', { id: x.id }, 'Done')); } })))) : null], save: { text: 'Send', go: save('askAway', () => ({ start: a.value, end: z.value, note: note.value }), 'Sent to a manager') } });
+}
+
+// ---------- Reminders ----------
+const canBell = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; let bellOn = false;
+if (canBell()) navigator.serviceWorker.register('/sw.js').then((g) => g.pushManager.getSubscription()).then((x) => { bellOn = !!x && Notification.permission === 'granted'; }).catch(() => {});
+async function turnOn() {
+  try {
+    if (await Notification.requestPermission() !== 'granted') { ls.set('mgf-bell', 'no'); render(); return toast('Reminders are blocked. You can allow them in your phone’s settings.'); }
+    const { key } = await call('pushKey'); if (!key) throw new Error('Reminders aren’t set up yet.'); const g = await navigator.serviceWorker.ready, raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const x = await g.pushManager.getSubscription() || await g.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw }); await call('pushOn', { endpoint: x.endpoint }); bellOn = true; render(); toast('Reminders are on');
+  } catch (e) { toast(/^[A-Z].*\.$/.test(e.message) ? e.message : 'Couldn’t turn reminders on. Try again.'); }
+}
+async function turnOff() { try { const g = await navigator.serviceWorker.ready, x = await g.pushManager.getSubscription(); if (x) await x.unsubscribe(); await call('pushOff'); bellOn = false; ls.set('mgf-bell', 'no'); render(); toast('Reminders are off'); } catch (e) { toast(e.message); } }
+const bell = () => (!canBell() || bellOn || Notification.permission === 'denied' || ls.get('mgf-bell') ? null : h('div.banner', h('div', h('b', 'Get reminders?'), h('p', boss() ? 'When someone wants to join, needs a time fixed or asks for time off.' : 'Before a shift, and if you forget to clock out.'), h('button.link.quiet', { type: 'button', onclick: () => { ls.set('mgf-bell', 'no'); render(); } }, 'No thanks')), h('button.btn', { type: 'button', onclick: turnOn }, 'Turn on')));
+const bellRow = () => (canBell() ? list(row({ t: 'Reminders', v: bellOn ? 'On' : 'Off', soft: true, go: () => { sheets.slice().forEach(closeDialog); bellOn ? turnOff() : turnOn(); } })) : null);
+
 // ---------- Today ----------
 const shiftsOn = (d) => S.shifts.filter((s) => s.date === d);
-const doneTick = (t) => S.ticks.find((x) => x.task_id === t.id && x.period === (t.kind === 'weekly' ? weekOf(today()) : today()));
-const dueToday = () => S.tasks.filter((t) => t.kind === 'daily' || (t.kind === 'weekly' && (t.weekday === wdIndex(today()) || (t.weekday < wdIndex(today()) && !doneTick(t)))));
+const doneTick = (t) => S.ticks.find((x) => x.task_id === t.id && x.period === (t.kind === 'weekly' ? weekOf(workday()) : workday()));
+const dueToday = () => S.tasks.filter((t) => t.kind === 'daily' || (t.kind === 'weekly' && (t.weekday === wdIndex(workday()) || (t.weekday < wdIndex(workday()) && !doneTick(t)))));
 const shiftRow = (s, go) => row({ t: nameOf(s.person_id), s: s.note || null, v: span(s), vs: dur(shiftMin(s)), cls: s.person_id === S.me.id ? 'mine' : '', go });
 function teamNow() {
-  const d = today(), on = shiftsOn(d), due = dueToday(), left = due.filter((t) => !doneTick(t)).length, taskSec = due.length ? sec('Tasks today', list(due.map(taskRow)), { foot: left ? plural(left, 'task') + ' left.' : 'All done.' }) : null;
+  const d = workday(), on = shiftsOn(d), due = dueToday(), left = due.filter((t) => !doneTick(t)).length, taskSec = due.length ? sec('Tasks today', list(due.map(taskRow)), { foot: left ? plural(left, 'task') + ' left.' : 'All done.' }) : null;
   const low = S.stock.filter((x) => x.state === 'low' || x.state === 'out'), last = Math.max(0, ...S.stock.map((x) => x.at || 0)), late = on.filter((s) => { const m = (nowMs() - Date.parse(s.date + 'T' + s.start + ':00Z') + 8 * HOUR) / MIN; return m > 10 && m < shiftMin(s) && !S.came.includes(s.person_id); });
   const alone = S.team.length < 5 && !S.team.some((p) => p.role === 'staff');
   return [S.requests.length ? sec('Wants to join', list(S.requests.map((q) => row({ dot: '--tint', t: q.name, s: 'Number ' + q.num + (q.device ? ', on ' + (/^[AEIOaeio]|^iP/.test(q.device) ? 'an ' : 'a ') + q.device : ''), v: 'Check', go: () => openRequest(q) })))) : null,
-    alone ? h('div.banner', h('div', h('b', 'Add your staff'), h('p', 'They sign up on their phone and you let them in here. Or add them yourself.')), h('button.btn', { type: 'button', onclick: () => { at.team = 'people'; render(true); } }, 'Start')) : null,
+    S.fixes.length ? sec('Times to check', list(S.fixes.map((f) => row({ dot: '--tint', t: nameOf(f.person_id), s: fmtDay(f.date, WDM) + ', ' + t12(f.start) + ' – ' + t12(f.end) + (f.brk ? ', ' + dur(f.brk) + ' break' : ''), v: 'Check', go: () => openAsk(f) })))) : null,
+    S.away.some((a) => a.state === 'asked') ? sec('Time off to answer', list(S.away.filter((a) => a.state === 'asked').map((a) => row({ dot: '--tint', t: nameOf(a.person_id), s: daySpan(a.start, a.end), v: 'Answer', go: () => openOff(a) })))) : null,
+    bell(), alone ? h('div.banner', h('div', h('b', 'Add your staff'), h('p', 'They sign up on their phone and you let them in here. Or add them yourself.')), h('button.btn', { type: 'button', onclick: () => { at.team = 'people'; render(true); } }, 'Start')) : null,
     S.fix.length ? sec('Needs fixing', list(S.fix.map((p) => row({ t: nameOf(p.person_id), s: 'Didn’t clock out. In at ' + at12(p.in_at) + ', ' + relDay(dayAt(p.in_at)).toLowerCase(), v: 'Fix', go: () => openPunch(p) })))) : null,
     sec('Working now', S.open.length ? list(S.open.map((o) => row({ dot: o.brk_at ? '--tint' : '--up', t: nameOf(o.person_id), s: o.brk_at ? 'On a break since ' + at12(o.brk_at) : null, v: dur(fl(nowMs()) - fl(o.in_at)), vs: 'since ' + at12(o.in_at) }))) : empty('', 'Nobody is clocked in.')),
     late.length ? sec('Not in yet', list(late.map((s) => row({ dot: '--down', t: nameOf(s.person_id), s: 'Shift started at ' + clock(s.start) })))) : null,
@@ -84,11 +137,20 @@ function teamNow() {
     sec('Stock', list(row({ t: low.length ? plural(low.length, 'item') + ' low or out' : 'Nothing marked low', s: low.length ? low.slice(0, 6).map((x) => x.name).join(', ') + (low.length > 6 ? ' and more' : '') : null, vs: last ? 'Checked ' + relDay(dayAt(last)).toLowerCase() : 'Not checked yet', go: () => { at.low = !!low.length; go('stock'); } })))];
 }
 
+function openAsk(f) {
+  const was = f.in_at ? at12(f.in_at) + ' – ' + (f.out_at ? at12(f.out_at) : 'didn’t clock out') + (f.brk_min ? ', ' + dur(f.brk_min) + ' break' : '') : 'Nothing clocked', plan = S.shifts.find((s) => s.person_id === f.person_id && s.date === f.date);
+  const d = sheet({ title: nameOf(f.person_id), body: [list(row({ t: 'Day', v: fmtDay(f.date, WDM) }), row({ t: 'Clocked', v: was }), row({ t: 'Asked for', v: clock(f.start) + ' – ' + clock(f.end) + (f.brk ? ', ' + dur(f.brk) + ' break' : ''), strong: true }), plan ? row({ t: 'Planned shift', v: span(plan) }) : null), f.note ? h('p.note', '“' + f.note + '”') : null, list(row({ t: 'Say no', cls: 'action del', plain: true, go: () => d.shut(quick('answerFix', { id: f.id, ok: false }, 'Left as it was')) }))], save: { text: 'Approve', go: save('answerFix', { id: f.id, ok: true }, 'Hours updated') } });
+}
+function openOff(a) {
+  const on = S.shifts.filter((s) => s.person_id === a.person_id && s.date >= a.start && s.date <= a.end), d = sheet({ title: nameOf(a.person_id), body: [list(row({ t: 'Time off', v: daySpan(a.start, a.end), strong: true }), on.length ? row({ t: 'Shifts on those days', v: on.map((s) => fmtDay(s.date, WDM)).join(', ') }) : null), a.note ? h('p.note', '“' + a.note + '”') : null, on.length ? h('p.note', 'Their shifts stay until you change them.') : null, a.state === 'asked' ? list(row({ t: 'Say no', cls: 'action del', plain: true, go: () => d.shut(quick('answerAway', { id: a.id, ok: false }, 'Answered')) })) : list(row({ t: 'Remove time off', cls: 'action del', plain: true, go: () => d.shut(quick('dropAway', { id: a.id }, 'Removed')) }))], save: a.state === 'asked' ? { text: 'Approve', go: save('answerAway', { id: a.id, ok: true }, 'Approved') } : null });
+}
+const offOn = (d) => S.away.filter((a) => a.start <= d && a.end >= d);
+
 // ---------- Shifts ----------
 function viewShifts() {
   const mon = weekOf(today()), w = at.week || mon, rows = S.shifts.filter((s) => s.date >= w && s.date <= addDays(w, 6)), mine = rows.filter((s) => s.person_id === S.me.id);
   const days = WD.map((_, i) => addDays(w, i)).map((d) => { const on = rows.filter((s) => s.date === d); if (!on.length && !boss()) return null;
-    return sec(relDay(d) === fmtDay(d, WDM) ? fmtDay(d, { weekday: 'long', day: 'numeric', month: 'short' }) : relDay(d) + ', ' + fmtDay(d, WDM), on.length ? list(on.map((s) => shiftRow(s, boss() ? () => openShift(s) : null))) : h('p.foot', 'Nobody on.'), boss() ? { right: add('Add', () => openShift({ date: d })) } : null); });
+    return sec(relDay(d) === fmtDay(d, WDM) ? fmtDay(d, { weekday: 'long', day: 'numeric', month: 'short' }) : relDay(d) + ', ' + fmtDay(d, WDM), [on.length ? list(on.map((s) => shiftRow(s, boss() ? () => openShift(s) : null))) : h('p.foot', 'Nobody on.'), boss() && offOn(d).length ? list(offOn(d).map((a) => row({ dot: a.state === 'ok' ? '--grey' : '--tint', t: nameOf(a.person_id), v: a.state === 'ok' ? 'Time off' : 'Asked for time off', soft: true, go: () => openOff(a) }))) : null], boss() ? { right: add('Add', () => openShift({ date: d })) } : null); });
   return [title('Shifts'), stepper(w, addDays(mon, -28), addDays(mon, 56), (m) => { at.week = m; render(); }),
     boss() ? (rows.length ? list(row({ t: plural(rows.length, 'shift'), s: 'Planned hours, before breaks', v: dur(sum(rows, shiftMin)) })) : h('div.banner', h('div', h('b', 'No shifts yet'), h('p', 'Start from the week before, then change what’s different.')), h('button.btn', { type: 'button', onclick: () => quick('copyWeek', { to: w }, (r) => toast('Copied ' + plural(r.n, 'shift'))) }, 'Copy week')))
       : list(row({ t: mine.length ? 'You have ' + plural(mine.length, 'shift') : 'You have no shifts this week', v: mine.length ? dur(sum(mine, shiftMin)) : null })),
@@ -100,16 +162,17 @@ function manyPicker(chosen, one) {
   return { el: box, get value() { return [...on]; }, onchange(f) { d = f; } };
 }
 function openShift(s) {
-  const last = S.shifts.filter((x) => x.date <= s.date).pop(), date = when('Date', 'date', s.date), a = when('Start', 'time', s.start || (last && last.start) || '16:00'), z = when('Finish', 'time', s.end || (last && last.end) || '22:00'), who = manyPicker(s.id ? [s.person_id] : [], !!s.id), note = input({ value: s.note || '', placeholder: 'Optional, like Grill', maxLength: 80 });
-  const d = sheet({ title: s.id ? 'Change shift' : 'New shift', body: [sec('Who', who.el, s.id ? null : { foot: 'Pick everyone working these times.' }), h('div.list', date.el, a.el, z.el, field('Note', note)), s.id ? list(row({ t: 'Remove shift', cls: 'action del', plain: true, go: () => d.shut(quick('dropShift', { id: s.id }, 'Shift removed')) })) : null],
-    save: { go: save('saveShift', () => (who.value.length ? { id: s.id, people: who.value, date: date.value, start: a.value, end: z.value, note: note.value } : 'Pick who’s working.'), 'Shift saved') } }); who.onchange(d.touch);
+  const last = S.shifts.filter((x) => x.date <= s.date).pop(), date = when('Date', 'date', s.date), a = when('Start', 'time', s.start || (last && last.start) || '16:00'), z = when('Finish', 'time', s.end || (last && last.end) || '22:00'), who = manyPicker(s.id ? [s.person_id] : [], !!s.id), note = input({ value: s.note || '', placeholder: 'Optional, like Grill', maxLength: 80 }), clash = h('p.note.warned', { hidden: true });
+  const look = () => { const l = offOn(date.value).filter((x) => who.value.includes(x.person_id)); clash.hidden = !l.length; clash.textContent = l.map((x) => nameOf(x.person_id) + (x.state === 'ok' ? ' has' : ' asked for') + ' time off that day.').join(' '); }; date.el.addEventListener('input', look);
+  const d = sheet({ title: s.id ? 'Change shift' : 'New shift', body: [sec('Who', who.el, s.id ? null : { foot: 'Pick everyone working these times.' }), clash, h('div.list', date.el, a.el, z.el, field('Note', note)), s.id ? list(row({ t: 'Remove shift', cls: 'action del', plain: true, go: () => d.shut(quick('dropShift', { id: s.id }, 'Shift removed')) })) : null],
+    save: { go: save('saveShift', () => (who.value.length ? { id: s.id, people: who.value, date: date.value, start: a.value, end: z.value, note: note.value } : 'Pick who’s working.'), 'Shift saved') } }); who.onchange(() => { d.touch(); look(); }); look();
 }
 
 // ---------- Tasks ----------
 function taskRow(t) {
-  const done = doneTick(t), others = boss() && t.person_id && t.person_id !== S.me.id ? nameOf(t.person_id) : '', late = t.kind === 'weekly' && !done && t.weekday < wdIndex(today());
+  const done = doneTick(t), others = boss() && t.person_id && t.person_id !== S.me.id ? nameOf(t.person_id) : '', late = t.kind === 'weekly' && !done && t.weekday < wdIndex(workday());
   const tick = h('button.tick', { type: 'button', role: 'checkbox', 'aria-checked': String(!!done), 'aria-label': t.title, onclick: async () => { const on = !done; tick.setAttribute('aria-checked', String(on)); if (!await quick('tick', { id: t.id, on })) tick.setAttribute('aria-checked', String(!!done)); } }, h('i', icon('check')));
-  const info = [done ? (boss() ? 'Done by ' + (done.person_id === S.me.id ? 'you' : nameOf(done.person_id)) : done.mine ? 'Done by you' : 'Done') + (dayAt(done.at) === today() ? ' at ' + at12(done.at) : ' on ' + fmtDay(dayAt(done.at), { weekday: 'long' })) : late ? 'Was due ' + WDL[t.weekday] : '', others].filter(Boolean).join(', ');
+  const info = [done ? (boss() ? 'Done by ' + (done.person_id === S.me.id ? 'you' : nameOf(done.person_id)) : done.mine ? 'Done by you' : 'Done') + (dayAt(done.at) === today() || dayAt(done.at) === workday() ? ' at ' + at12(done.at) : ' on ' + fmtDay(dayAt(done.at), { weekday: 'long' })) : late ? 'Was due ' + WDL[t.weekday] : '', others].filter(Boolean).join(', ');
   const e = h('div.row', tick, h(boss() || t.notes ? 'button.mid' : 'span.mid', { type: boss() || t.notes ? 'button' : null, onclick: boss() ? () => openTask(t) : t.notes ? () => sheet({ title: t.title, body: h('p.note.pre', t.notes) }) : null }, h('span.t', { cls: done ? 'donetext' : '' }, t.title), info ? h('span.s', info) : null, t.notes && !done ? h('span.s.clip', t.notes) : null)); e.style.setProperty('--ins', '52px'); return e;
 }
 function viewTasks() {
@@ -143,25 +206,26 @@ function openStock(x) {
 
 // ---------- Hours ----------
 const where = (p) => (p.in_where === 'away' || p.out_where === 'away' ? 'Away from the shop' : p.in_where === 'off' || p.out_where === 'off' ? 'No location' : '');
-const punchRow = (p, go) => row({ t: relDay(dayAt(p.in_at)), s: [at12(p.in_at) + ' – ' + (p.out_at ? at12(p.out_at) : live(p) ? 'now' : 'didn’t clock out'), p.brk_min ? dur(p.brk_min) + ' break' : '', go && (p.in_via === 'phone' || p.out_via === 'phone') ? 'Phone' : '', go ? where(p) : '', p.edited_at ? 'Changed by a manager' : ''].filter(Boolean).join(', '), v: broken(p) ? (go ? 'Fix' : '?') : dur(worked(p)), go });
+const punchRow = (p, go) => row({ t: relDay(dayAt(p.in_at)), s: [at12(p.in_at) + ' – ' + (p.out_at ? at12(p.out_at) : live(p) ? 'now' : 'didn’t clock out'), p.brk_min ? dur(p.brk_min) + ' break' : '', go && !p.brk_min && worked(p) >= 330 ? 'No break' : '', go && (p.in_via === 'phone' || p.out_via === 'phone') ? 'Phone' : '', go ? where(p) : '', p.edited_at ? 'Changed by a manager' : ''].filter(Boolean).join(', '), v: broken(p) ? (go ? 'Fix' : '?') : dur(worked(p)), go });
 function teamHours() {
   const mon = weekOf(today()), w = at.hweek || mon, step = stepper(w, addDays(mon, -364), mon, (m) => { at.hweek = m; render(); }); const H = hours[w];
   if (!H) { call('hours', { week: w }).then((r) => { hours[w] = r; if (route() === 'team') render(); }).catch((e) => toast(e.message)); return [step, empty('', 'Loading…')]; }
-  const ids = Object.keys(H.names).sort((a, b) => H.names[a].name.localeCompare(H.names[b].name)), of = (id) => H.punches.filter((p) => p.person_id === id), planned = (id) => sum(S.shifts.filter((s) => s.person_id === id && weekOf(s.date) === w), shiftMin), pay = sum(H.punches, (p) => payFor(p, H.names[p.person_id])), unset = ids.some((id) => H.names[id].rate == null);
+  const ids = Object.keys(H.names).sort((a, b) => H.names[a].name.localeCompare(H.names[b].name)), of = (id) => H.punches.filter((p) => p.person_id === id), planned = (id) => sum(S.shifts.filter((s) => s.person_id === id && weekOf(s.date) === w), shiftMin), pay = sum(H.punches, (p) => payFor(p, H.names[p.person_id])), unset = ids.some((id) => H.names[id].rate == null), ready = ids.filter((id) => !H.approved[id] && of(id).every((p) => p.out_at && !p.missing));
   return [step, h('div.card', h('div.fig', h('div.lbl', 'Hours worked'), h('div.big', dur(sum(H.punches, worked))), h('div.cap', 'About ' + money2(pay) + ' in wages' + (unset ? ', not counting people with no pay rate' : '') + '. No super or public holidays.'))),
-    ids.length ? sec('People', list(ids.map((id) => { const l = of(id), bad = l.filter(broken).length; return row({ dot: bad ? '--down' : l.some(live) ? '--up' : '--grey', t: H.names[id].name, s: [planned(id) ? 'Planned ' + dur(planned(id)) : '', bad ? plural(bad, 'entry', 'entries') + ' to fix' : ''].filter(Boolean).join(', ') || null, v: dur(sum(l, worked)), vs: H.names[id].rate != null ? money2(sum(l, (p) => payFor(p, H.names[id]))) : 'No pay rate', go: () => openHours(H, id) }); }))) : empty('', 'Nobody has clocked in this week.'),
+    ids.length ? sec('People', list(ids.map((id) => { const l = of(id), bad = l.filter(broken).length; return row({ dot: bad ? '--down' : l.some(live) ? '--up' : '--grey', t: H.names[id].name, s: [planned(id) ? 'Planned ' + dur(planned(id)) : '', bad ? plural(bad, 'entry', 'entries') + ' to fix' : '', H.approved[id] ? 'Approved' : ''].filter(Boolean).join(', ') || null, v: dur(sum(l, worked)), vs: H.names[id].rate != null ? money2(sum(l, (p) => payFor(p, H.names[id]))) : 'No pay rate', go: () => openHours(H, id) }); }))) : empty('', 'Nobody has clocked in this week.'),
+    ready.length ? h('button.btn.fill.wide', { type: 'button', onclick: async () => { if (await ask('Approve these hours?', plural(ready.length, 'person', 'people') + ', ' + dur(sum(ready, (id) => sum(of(id), worked))) + ' in total. If the hours change later, you’ll need to approve them again.', 'Approve', 'Not yet', true)) quick('approve', { week: w, people: ready }, 'Hours approved'); } }, ready.length === ids.length ? 'Approve this week' : 'Approve ' + plural(ready.length, 'person', 'people')) : ids.length && ids.every((id) => H.approved[id]) ? h('p.note', { style: 'text-align:center' }, 'Everyone’s hours are approved.') : null,
     list(action('Add missed hours', () => openPunch({}), 'plus'), H.punches.length ? action('Send as a spreadsheet', () => share(H, w), 'out') : null)];
 }
-function openHours(H, id) { const l = H.punches.filter((p) => p.person_id === id); const d = sheet({ title: H.names[id].name, body: [list(l.map((p) => punchRow(p, () => { d.shut(); openPunch(p); }))), h('p.note', 'Tap a day to change it.')] }); }
+function openHours(H, id) { const l = H.punches.filter((p) => p.person_id === id); const d = sheet({ title: H.names[id].name, body: [list(l.map((p) => punchRow(p, () => { d.shut(); openPunch(p); }))), h('p.note', H.approved[id] ? 'Approved. Changing a day means approving again.' : 'Tap a day to change it.')] }); }
 function openPunch(p) {
   const fresh = !p.id, date = when('Date', 'date', fresh ? today() : dayAt(p.in_at)), a = when('Start', 'time', fresh ? '16:00' : perth(p.in_at).slice(11, 16)), plan = fresh ? null : S.shifts.find((s) => s.person_id === p.person_id && s.date === dayAt(p.in_at)), z = when('Finish', 'time', p.out_at ? perth(p.out_at).slice(11, 16) : plan ? plan.end : '22:00'), brk = input({ value: String(p.brk_min || 0), inputMode: 'numeric', maxLength: 3 }), note = input({ value: p.note || '', placeholder: 'Why it changed', maxLength: 200 }), who = fresh ? manyPicker([], true) : null;
   const dist = (n) => (n == null ? '' : n >= 1000 ? (n / 1000).toFixed(1) + ' km away' : n + ' m away'), via = { phone: 'on their phone', shop: 'at the shop', manager: 'by a manager' };
   const info = fresh ? null : ['Clocked in ' + via[p.in_via] + (p.in_where === 'off' ? ', location off' : p.in_where === 'away' ? ', ' + dist(p.in_dist) : '') + '.', p.out_via && p.out_at ? 'Clocked out ' + via[p.out_via] + (p.out_where === 'off' ? ', location off' : p.out_where === 'away' ? ', ' + dist(p.out_dist) : '') + '.' : live(p) ? 'Still working. Saving sets the finish time.' : 'Didn’t clock out. Set when they finished.'].join(' ');
-  const d = sheet({ title: fresh ? 'Add hours' : nameOf(p.person_id), body: [who ? sec('Who', who.el) : null, info ? h('p.note', info) : null, h('div.list', date.el, a.el, z.el, field('Break, min', brk), field('Note', note)), fresh ? null : list(row({ t: 'Remove these hours', cls: 'action del', plain: true, go: async () => { if (await ask('Remove these hours?', 'They won’t count towards pay.', 'Remove')) d.shut(quick('dropPunch', { id: p.id }, 'Removed')); } }))],
+  const d = sheet({ title: fresh ? 'Add hours' : nameOf(p.person_id), body: [who ? sec('Who', who.el) : null, info ? h('p.note', info) : null, h('div.list', date.el, a.el, z.el, field('Break, min', brk), field('Note', note)), h('p.note', 'Breaks here are unpaid meal breaks. Leave out paid rest breaks.'), fresh ? null : list(row({ t: 'Remove these hours', cls: 'action del', plain: true, go: async () => { if (await ask('Remove these hours?', 'They won’t count towards pay.', 'Remove')) d.shut(quick('dropPunch', { id: p.id }, 'Removed')); } }))],
     save: { go: save('savePunch', () => { if (who && !who.value.length) return 'Pick who it’s for.'; if (!/^\d{1,3}$/.test(brk.value.trim() || '0')) return 'The break needs to be a number of minutes.'; return { id: p.id, person: who ? who.value[0] : undefined, date: date.value, start: a.value, end: z.value, brk: Number(brk.value.trim() || 0), note: note.value }; }, 'Hours saved') } }); if (who) who.onchange(d.touch);
 }
 async function share(H, w) {
-  const q = (v) => { v = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; }, rows = [['Name', 'Date', 'Start', 'Finish', 'Break (min)', 'Hours', 'Est. pay', 'Clocked in', 'Clocked out', 'Note']].concat(H.punches.map((p) => { const r = H.names[p.person_id]; return [r.name, dayAt(p.in_at), perth(p.in_at).slice(11, 16), p.out_at ? perth(p.out_at).slice(11, 16) : '', p.brk_min, (worked(p) / 60).toFixed(2), r.rate == null ? '' : payFor(p, r).toFixed(2), p.in_via, p.out_via || '', p.note]; }));
+  const q = (v) => { v = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; }, rows = [['Name', 'Date', 'Start', 'Finish', 'Break (min)', 'Hours', 'Est. pay', 'Clocked in', 'Clocked out', 'Note', 'Approved']].concat(H.punches.map((p) => { const r = H.names[p.person_id]; return [r.name, dayAt(p.in_at), perth(p.in_at).slice(11, 16), p.out_at ? perth(p.out_at).slice(11, 16) : '', p.brk_min, (worked(p) / 60).toFixed(2), r.rate == null ? '' : payFor(p, r).toFixed(2), p.in_via, p.out_via || '', p.note, H.approved[p.person_id] ? 'Yes' : 'No']; }));
   const f = new File(['\ufeff' + rows.map((r) => r.map(q).join(',')).join('\r\n')], 'staff-hours-' + w + '.csv', { type: 'text/csv' });
   if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch (e) {} return; } const u = URL.createObjectURL(f), l = h('a', { href: u, download: f.name }); document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
 }
@@ -191,25 +255,32 @@ function showCode(c, p) {
   sheet({ title: p ? 'Code for ' + p.name : 'Shop device code', body: [h('div', h('div.bigcode', nice), h('p.note', { style: 'text-align:center' }, p ? 'Works for 2 days. Send it only to ' + p.name + '.' : 'Works once, for 1 hour. On the shop device, open ' + location.host + ' and enter it.')), p ? h('button.btn.fill.wide', { type: 'button', onclick: async () => { if (navigator.share) { try { await navigator.share({ text }); } catch (e) {} } else { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch (e) { toast('Couldn’t copy it. Read the code out instead.'); } } } }, navigator.share ? 'Send code' : 'Copy message') : null, p ? h('p.note', 'On iPhone, they open the link in Safari, tap Share, then Add to Home Screen. The first time they open the new icon it asks for this code again.') : null] });
 }
 function openMe() {
-  const d = sheet({ title: S.me.name, body: [boss() ? list(row({ t: 'Sales, till and costs', href: '/manage/' })) : null, S.shopSet ? h('p.note', 'Your location is only checked when you clock in or out, to see how far you are from the shop. The app keeps the distance, not where you are.') : null, list(row({ t: 'Sign out', cls: 'action del', plain: true, go: async () => { if (await ask('Sign out?', 'You’ll need a new code from a manager to get back in.', 'Sign out')) { d.shut(); try { await call('leave'); S = { kind: 'none' }; code = ''; needPin = null; draft = {}; hours = {}; render(true); } catch (e) { toast(e.message); } } } }))] });
+  const d = sheet({ title: S.me.name, body: [boss() ? list(row({ t: 'Sales, till and costs', href: '/manage/' })) : h('p.note', 'On the shop’s tablet, tap your name and enter your PIN to clock in or out. If you forget your PIN, a manager can reset it.'), h('p.note', 'Meal breaks are unpaid. Don’t tap Meal break for a paid 10 minute rest.'), bellRow(), S.shopSet ? h('p.note', 'Your location is only checked when you clock in or out, to see how far you are from the shop. The app keeps the distance, not where you are.') : null, list(row({ t: 'Sign out', cls: 'action del', plain: true, go: async () => { if (await ask('Sign out?', 'You don’t need to between shifts, this phone stays signed in. If you do, your PIN gets you back in.', 'Sign out')) { d.shut(); if (bellOn) { try { const x = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (x) await x.unsubscribe(); } catch (e) {} bellOn = false; } try { await call('leave'); await refresh(); code = ''; needPin = null; draft = {}; hours = {}; } catch (e) { toast(e.message); } } } }))] });
 }
 
 // ---------- Signing up and signing in ----------
-const logo = () => h('img', { src: '/icons/icon-512.png', alt: '' });
+const logo = () => h('img.logo', { src: '/icons/logo.webp', alt: '' }), again = () => { step = ''; code = ''; needPin = null; render(true); };
+const iphone = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches;
 // One small form at a time. `go` returns nothing when it worked, or throws the words to show.
 function joinForm(o) {
   const err = h('p.err', { role: 'alert', hidden: true }), b = h('button.btn.fill.wide', { type: 'submit' }, o.button);
-  return [h('form.join', { noValidate: true, autocomplete: 'off', oninput: () => { err.hidden = true; }, onsubmit: async (ev) => { ev.preventDefault(); if (b.disabled) return; err.hidden = true; b.disabled = true; try { await o.go(); } catch (e) { err.textContent = e.message; err.hidden = false; } b.disabled = false; } }, logo(), h('h1', o.title), h('p', o.text), o.fields, err, b, o.back ? h('button.link', { type: 'button', onclick: () => { step = ''; code = ''; needPin = null; render(true); } }, 'Back') : null)];
+  return [h('form.join.form', { noValidate: true, autocomplete: 'off', oninput: () => { err.hidden = true; }, onsubmit: async (ev) => { ev.preventDefault(); if (b.disabled) return; err.hidden = true; b.disabled = true; try { await o.go(); } catch (e) { err.textContent = e.message; err.hidden = false; } b.disabled = false; } }, logo(), h('h1', o.title), h('p', o.text), o.fields, err, b, o.back ? h('button.link', { type: 'button', onclick: o.leave || again }, o.back === true ? 'Back' : o.back) : null)];
 }
-const codeInput = (o) => { const i = input(o); i.setAttribute('aria-label', o.placeholder); i.className = 'code' + (o.type === 'password' ? ' short' : o.maxLength === 40 ? ' name' : ''); return i; }, pinInput = () => codeInput({ type: 'password', inputMode: 'numeric', maxLength: 4, placeholder: 'Pick a 4 number PIN', autocomplete: 'new-password' });
+const codeInput = (o) => { const i = input(o); i.setAttribute('aria-label', o.placeholder); i.className = 'code' + (o.maxLength === 4 ? ' short' : o.maxLength === 40 ? ' name' : ''); return i; };
+// Plain text on purpose: a password box makes phones offer to invent and save a password. It shows while you pick it, and is hidden when you sign in.
+const pinInput = (label, hide) => { const i = codeInput({ inputMode: 'numeric', pattern: '[0-9]*', maxLength: 4, placeholder: label }); if (hide) i.classList.add('hid'); i.addEventListener('input', () => { i.value = i.value.replace(/\D/g, ''); }); return i; };
 async function joinWith(body) { const r = await call('join', body); if (r.need) { needPin = r.name; step = 'pin'; return render(true); } code = ''; needPin = null; step = ''; history.replaceState(null, '', location.pathname); await enter(); }
-function viewJoin() {
-  if (step === 'pin') { const p = pinInput(); return joinForm({ title: 'Hi ' + needPin, text: 'Pick a PIN. You’ll use it to clock in at the shop.', fields: p, button: 'Continue', back: true, go: () => joinWith({ code, pin: p.value }) }); }
-  if (step === 'code') { const c = codeInput({ value: code, placeholder: 'Your code', maxLength: 12, autocapitalize: 'characters', spellcheck: false }); return joinForm({ title: 'Enter your code', text: 'A manager can give you one.', fields: c, button: 'Continue', back: true, go: async () => { code = c.value.trim(); if (!code) throw new Error('Enter your code.'); await joinWith({ code }); } }); }
-  if (step === 'up') { const n = codeInput({ placeholder: 'Your first name', maxLength: 40, autocapitalize: 'words', spellcheck: false }), p = pinInput(); return joinForm({ title: 'Sign up', text: 'Your name and a PIN for clocking in.', fields: [n, p], button: 'Sign up', back: true, go: async () => { await call('askJoin', { name: n.value, pin: p.value }); step = ''; await refresh(); } }); }
-  return [h('div.join', logo(), h('h1', 'My Grill Friend'), h('p', 'Sign up to get started.'), h('div.btns', h('button.btn.fill', { type: 'button', onclick: () => { step = 'up'; render(true); } }, 'Sign up'), h('button.btn', { type: 'button', onclick: () => { step = 'code'; render(true); } }, 'I have a code')))];
+function viewLocked() {
+  const p = pinInput('Your PIN', true); p.addEventListener('input', () => { if (p.value.length === 4) p.form.requestSubmit(); });
+  return joinForm({ title: 'Hi ' + S.name, text: 'Enter your PIN to sign in.', fields: p, button: 'Sign in', back: 'Not ' + S.name + '?', leave: async () => { if (await ask('Use this phone for someone else?', 'To get back in as ' + S.name + ' you’d sign up again and a manager lets you in.', 'Yes, forget ' + S.name)) { try { await call('forget'); await refresh(); } catch (e) { toast(e.message); } } }, go: async () => { try { await call('unlock', { pin: p.value }); } catch (e) { p.value = ''; if (!/PIN/.test(e.message)) refresh().catch(() => {}); throw e; } await enter(); } });
 }
-const viewWaiting = () => [h('div.join', logo(), h('h1', 'Almost there, ' + S.name), h('p', 'Show a manager this number and they’ll let you in.'), h('div.num', S.num), h('p', 'This page opens by itself once they do.'), h('button.link', { type: 'button', onclick: async () => { if (await ask('Cancel this sign up?', '', 'Cancel it', 'Keep waiting')) { try { await call('unask'); await refresh(); } catch (e) { toast(e.message); } } } }, 'Start again'))];
+function viewJoin() {
+  if (step === 'pin') { const p = pinInput('Pick a 4 number PIN'); return joinForm({ title: 'Hi ' + needPin, text: 'Pick a PIN. You’ll use it to clock in at the shop.', fields: p, button: 'Continue', back: true, go: () => joinWith({ code, pin: p.value }) }); }
+  if (step === 'code') { const c = codeInput({ value: code, placeholder: 'Your code', maxLength: 12, autocapitalize: 'characters', spellcheck: false }); return joinForm({ title: 'Enter your code', text: 'A manager can give you one.', fields: c, button: 'Continue', back: true, go: async () => { code = c.value.trim(); if (!code) throw new Error('Enter your code.'); await joinWith({ code }); } }); }
+  if (step === 'up') { const n = codeInput({ placeholder: 'Your first name', maxLength: 40, autocapitalize: 'words', spellcheck: false }), p = pinInput('Pick a 4 number PIN'); return joinForm({ title: 'Sign up', text: 'You’ll use the PIN to clock in at the shop, so pick one you’ll remember.', fields: [n, p], button: 'Sign up', back: true, go: async () => { await call('askJoin', { name: n.value, pin: p.value }); step = ''; await refresh(); } }); }
+  return [h('div.join', logo(), h('h1.brandname', 'My Grill Friend'), h('p', 'New here, or on a new phone? Sign up and a manager will let you in.'), h('div.btns', h('button.btn.fill', { type: 'button', onclick: () => { step = 'up'; render(true); } }, 'Sign up'), h('button.btn', { type: 'button', onclick: () => { step = 'code'; render(true); } }, 'I have a code')), iphone ? h('p.tip', h('b', 'Put it on your Home Screen first. '), 'Tap Share, then Add to Home Screen, and sign up from there.') : null)];
+}
+const viewWaiting = () => [h('div.join', logo(), h('h1', 'Almost there, ' + S.name), h('p', 'Show a manager this number and they’ll let you in.'), h('div.num', S.num), h('p', 'Leave this open. It lets you in by itself.'), h('button.link', { type: 'button', onclick: async () => { if (await ask('Cancel this sign up?', '', 'Cancel it', 'Keep waiting')) { try { await call('unask'); await refresh(); } catch (e) { toast(e.message); } } } }, 'Start again'))];
 function openRequest(q) {
   let who = (S.team.find((p) => p.name.toLowerCase() === q.name.toLowerCase()) || {}).id || '', role = 'staff'; const pickRow = h('select', { 'aria-label': 'Who is it?', onchange: () => { who = pickRow.value; show(); } }, h('option', { value: '' }, 'Someone new'), S.team.map((p) => h('option', { value: p.id }, p.name))), face = h('span'), roles = h('div.sec', seg([['staff', 'Staff'], ['manager', 'Manager']], role, (v) => { role = v; show(); }, 'Role')), foot = h('p.note'); pickRow.value = who;
   const show = () => { face.textContent = pickRow.selectedOptions[0].textContent; roles.hidden = !!who; const m = who ? byId(S.team, who).role === 'manager' : role === 'manager'; foot.textContent = m ? 'Managers see everything: sales, costs, the till and everyone’s pay.' : 'Staff only see their own shifts and tasks, the stock list, and a till count.'; }; show();
@@ -238,7 +309,7 @@ function viewShop() {
 function openPad(p) {
   if (!p.ready) return toast(p.name + ' needs to sign in on their phone and pick a PIN first.');
   let pin = '', wait = false, timer; const dots = h('div.pins', { role: 'status' }), msg = h('p.err', { role: 'alert' }), acts = h('div.btns');
-  const buttons = (p.on ? [[p.on === 'in' ? 'Start break' : 'End break', p.on === 'in' ? 'break' : 'back'], ['Clock out', 'out']] : [['Clock in', 'in']]).map(([t, act]) => h('button.btn', { type: 'button', cls: (act === 'in' || act === 'out' ? 'fill ' : '') + (act === 'in' ? 'wide' : ''), onclick: async () => {
+  const buttons = (p.on ? [[p.on === 'in' ? 'Meal break' : 'End meal break', p.on === 'in' ? 'break' : 'back'], ['Clock out', 'out']] : [['Clock in', 'in']]).map(([t, act]) => h('button.btn', { type: 'button', cls: (act === 'in' || act === 'out' ? 'fill ' : '') + (act === 'in' ? 'wide' : ''), onclick: async () => {
     if (wait) return; wait = true; draw(); try { await call('shopPunch', { person: p.id, pin, act }); d.shut(); toast(p.name + { in: ' is clocked in', out: ' is clocked out', break: ' is on a break', back: ' is back' }[act] + ', ' + at12(nowMs())); refresh().catch(() => {}); } catch (e) { pin = ''; msg.textContent = e.message; wait = false; draw(); } } }, t)); acts.append(...buttons);
   const draw = () => { dots.setAttribute('aria-label', pin.length + ' of 4 numbers entered'); dots.replaceChildren(...[0, 1, 2, 3].map((i) => h('i', { cls: i < pin.length ? 'on' : '' }))); buttons.forEach((b) => { b.disabled = wait || pin.length < 4; }); };
   const key = (k) => { clearTimeout(timer); timer = setTimeout(() => d.open && d.shut(), 30000); if (wait) return; msg.textContent = ''; pin = k === 'x' ? pin.slice(0, -1) : (pin + k).slice(0, 4); draw(); };
@@ -252,39 +323,36 @@ const route = () => { const r = location.hash.slice(1), t = TABS[S && S.kind]; r
 const typing = () => { const a = document.activeElement; return a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
 let shown = '';
 function render(force) {
-  if (!S) return; if (!force && (sheets.length || typing())) { held = true; return; } held = false;
+  if (!S) return; if (landing || busy || (!force && (pressing || sheets.length || typing()))) { held = true; return; } held = false;
   const t = TABS[S.kind], r = t ? route() : S.kind; document.body.classList.toggle('solo', !t); document.body.classList.toggle('few3', !!t && t.length < 4);
   if (t) $('#tabs').replaceChildren(h('div.brand', h('img', { src: '/icons/icon-192.png', alt: '' }), h('span', 'My Grill Friend', h('small', 'Staff'))), h('ul', { style: '--n:' + t.length }, t.map(([id, n, ic]) => h('li', h('a.tab', { href: id === 'home' ? '/manage/' : '#' + id, 'aria-current': id === r ? 'page' : null }, icon(ic), n)))));
-  const y = shown === r ? scrollY : 0; view.replaceChildren(...(t ? t.find((x) => x[0] === r)[3]() : S.kind === 'shop' ? viewShop() : S.kind === 'waiting' ? viewWaiting() : viewJoin()).filter(Boolean)); shown = r; scrollTo(0, y);
+  const y = shown === r ? scrollY : 0; view.replaceChildren(...(t ? t.find((x) => x[0] === r)[3]() : S.kind === 'shop' ? viewShop() : S.kind === 'waiting' ? viewWaiting() : S.kind === 'locked' ? viewLocked() : viewJoin()).filter(Boolean)); if (!t && S.kind !== 'shop' && !window.Opening.on) view.firstChild.classList.add('moved'); shown = r; scrollTo(0, y);
 }
 hooks.closed = () => { if (held && !typing()) render(); };
+// Never redraw between a finger going down and its tap landing, or the tap would be lost.
+let lifted; addEventListener('pointerdown', () => { clearTimeout(lifted); pressing = true; }, true); ['pointerup', 'pointercancel'].forEach((e) => addEventListener(e, () => { clearTimeout(lifted); lifted = setTimeout(() => { pressing = false; if (held) render(); }, 80); }, true));
 view.addEventListener('focusout', () => setTimeout(() => { if (held) render(); }, 60));
 const readJoin = () => { const m = /^#join=([A-Za-z0-9]{8})$/.exec(location.hash); if (m) { code = m[1].toUpperCase(); step = 'code'; } return !!m; };
 
 // ---------- The opening ----------
-const splashMade = $('#splash').cloneNode(true), calm = matchMedia('(prefers-reduced-motion: reduce)').matches; let splash = $('#splash'), splashFrom = performance.now(), skip = null;
-splash.addEventListener('pointerdown', () => skip && skip());
-function replay(hello) { if (splash) splash.remove(); splash = splashMade.cloneNode(true); splash.querySelector('.hello').textContent = hello || ''; splash.addEventListener('pointerdown', () => skip && skip()); document.body.append(splash); splashFrom = performance.now(); }
-// Waits for the animation to finish (or a tap), then fades it away.
-const played = () => new Promise((ok) => { const t = setTimeout(ok, Math.max(0, (calm ? 600 : 2350) - (performance.now() - splashFrom))); skip = () => { clearTimeout(t); ok(); }; });
-function lift() { const e = splash; splash = null; if (e) { e.classList.add('off'); setTimeout(() => e.remove(), 420); } }
-// Staff stay here. Managers go through to their side, with the logo still up until it loads.
-const goesOn = () => S.kind === 'manager' && !/^#(shifts|tasks|stock|team)$/.test(location.hash);
-async function welcome() { sheets.slice().forEach(closeDialog); replay(S.me ? 'Welcome, ' + S.me.name : ''); if (!goesOn()) render(true); await played(); if (goesOn()) return location.replace('/manage/'); lift(); }
-async function enter() { const j = await call('state'); if (j.now) server.skew = j.now - Date.now(); S = j; await welcome(); }
+// Staff stay here. Managers go through to their side, with the logo held still until it loads.
+const goesOn = () => S.kind === 'manager' && !/^#(shifts|tasks|stock|team)$/.test(location.hash), take = (j) => { if (j.now) server.skew = j.now - Date.now(); S = j; };
+const home = () => $('.join > .logo') || (innerWidth < 900 ? $('.title .avatar img') : $('#tabs .brand img'));
+async function arrive() { if (goesOn()) { Opening.mem('hello', S.me.name); location.replace('/manage/'); return; } landing = false; render(true); landing = true; await Opening.land(home); landing = false; if (held) render(); }
+async function welcome() { sheets.slice().forEach(closeDialog); if (document.activeElement) document.activeElement.blur(); step = ''; scrollTo(0, 0); if (goesOn()) ahead(); landing = true; await Opening.play(S.me ? 'Welcome, ' + S.me.name : ''); await arrive(); }
+async function enter() { take(await call('state')); await welcome(); }
+// Fetches the managers' side while the logo plays, so it's there when it's needed.
+const ahead = () => ['/manage/app.js', '/manage/style.css', '/manage/theme.js'].forEach((u) => fetch(u).catch(() => {}));
 addEventListener('hashchange', () => { if (readJoin()) { if (S && S.kind === 'none') render(true); return; } shown = ''; render(true); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh().catch(() => {}); });
-setInterval(() => { if (!document.hidden && S && TABS[S.kind] || S && S.kind === 'shop') refresh().catch(() => {}); }, 60000);
-setInterval(() => { if (!document.hidden && S && S.kind === 'waiting') refresh().catch(() => {}); }, 4000);
-setInterval(() => { if (S && (S.kind === 'shop' || (TABS[S.kind] && ['today', 'team'].includes(route())))) render(); }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !landing) refresh().catch(() => {}); });
+setInterval(() => { if (!document.hidden && !landing && !busy && S && (TABS[S.kind] || S.kind === 'shop')) refresh().catch(() => {}); }, 60000);
+setInterval(() => { if (!document.hidden && !landing && S && S.kind === 'waiting') refresh().catch(() => {}); }, 4000);
+// Keeps the times moving. Staff only need their clock redrawn.
+setInterval(() => { if (!S || document.hidden) return; if (S.kind === 'staff') { const c = $('#clock'); if (c && !busy && !pressing && !landing && !sheets.length) c.replaceWith(clockCard()); } else if (S.kind === 'shop' || (S.kind === 'manager' && route() === 'team')) render(); }, 15000);
 addEventListener('pageshow', (ev) => { if (ev.persisted) location.reload(); });
 readJoin();
 async function start() {
-  try { const j = await call('state'); if (j.now) server.skew = j.now - Date.now(); S = j; if (S.me) splash && (splash.querySelector('.hello').textContent = 'Hi ' + S.me.name); if (!goesOn()) render(true); await played(); if (goesOn()) return location.replace('/manage/'); }
-  catch (e) { await played(); view.replaceChildren(h('div.empty', h('b', 'Couldn’t load'), e.message), h('button.btn', { type: 'button', onclick: () => { view.replaceChildren(); start(); } }, 'Try again')); }
-  lift();
+  landing = Opening.on; try { take(await call('state')); if (goesOn()) ahead(); const hi = $('#splash .hello'); if (hi && S.me) hi.textContent = 'Hi ' + S.me.name; if (hi && S.kind === 'locked') hi.textContent = 'Hi ' + S.name; await Opening.over; await arrive(); }
+  catch (e) { await Opening.over; landing = false; view.replaceChildren(h('div.join', logo(), h('h1', 'No connection'), h('p', e.message), h('button.btn.fill', { type: 'button', onclick: () => { view.replaceChildren(); start(); } }, 'Try again'))); await Opening.land(home); }
 }
-// Moving between the team screens and the managers' side isn't opening the app, so no animation then.
-let opened = ''; try { opened = sessionStorage.getItem('opened'); sessionStorage.setItem('opened', '1'); } catch (e) {}
-if (opened && /^#(shifts|tasks|stock|team|till)$/.test(location.hash)) { splashFrom = -1e4; splash.remove(); splash = null; }
 start();

@@ -10,7 +10,7 @@ const toDate = (s) => new Date(s + 'T00:00:00Z');
 const iso = (d) => d.toISOString().slice(0, 10);
 const addDays = (s, n) => iso(new Date(toDate(s).getTime() + n * 864e5));
 const daysBetween = (a, b) => Math.round((toDate(b) - toDate(a)) / 864e5);
-const fmtDay = (s, o) => toDate(s).toLocaleDateString('en-AU', Object.assign({ timeZone: 'UTC' }, o || { day: 'numeric', month: 'short' }));
+const fmtDay = (s, o) => toDate(s).toLocaleDateString('en-AU', Object.assign({ timeZone: 'UTC' }, o || { day: 'numeric', month: 'short' })).replace(',', '');
 const DMY = { day: 'numeric', month: 'short', year: 'numeric' }, WDM = { weekday: 'short', day: 'numeric', month: 'short' };
 const two = (n) => String(n).padStart(2, '0');
 // Shop time (Perth, UTC+8 all year), corrected to the server's clock, whatever this phone is set to.
@@ -144,7 +144,7 @@ function when(label, type, value, optional) {
   const draw = () => { const v = inp.value; txt.textContent = v ? (type === 'date' ? fmtDay(v, Object.assign({ weekday: 'short' }, DMY)) : clock(v)) : 'Add date'; pill.classList.toggle('none', !v); if (clear) clear.hidden = !v; };
   inp.addEventListener('input', draw); inp.addEventListener('change', draw);
   inp.addEventListener('click', () => { try { if (matchMedia('(pointer: fine)').matches) inp.showPicker(); } catch (e) {} }); draw();
-  return { el: h('div.row.f.when', h('span', label), pill, clear), get value() { return inp.value; } };
+  return { el: h('div.row.f.when', h('span', label), pill, clear), get value() { return inp.value; }, set(v) { inp.value = v; draw(); } };
 }
 
 const parseMoney = (s) => { const t = String(s).replace(/[$,\s]/g, ''); return /^\d*\.?\d*$/.test(t) && /\d/.test(t) ? Math.round(Number(t) * 100) / 100 : null; };

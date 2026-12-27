@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('staff','manager')), pin TEXT, salt TEXT, rate REAL, rate_sat REAL, rate_sun REAL, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, person_id TEXT, kind TEXT NOT NULL CHECK (kind IN ('phone','shop')), label TEXT, created INTEGER NOT NULL, seen INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, person_id TEXT, kind TEXT NOT NULL CHECK (kind IN ('phone','shop')), label TEXT, created INTEGER NOT NULL, seen INTEGER NOT NULL, locked INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, person_id TEXT, kind TEXT NOT NULL, expires INTEGER NOT NULL, uses INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS attempts (k TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS attempts_k ON attempts (k, at);
@@ -21,3 +21,14 @@ CREATE TABLE IF NOT EXISTS requests (hash TEXT PRIMARY KEY, id TEXT NOT NULL UNI
 CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, data TEXT NOT NULL, ver INTEGER NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS files_old (path TEXT NOT NULL, data TEXT NOT NULL, ver INTEGER NOT NULL, at INTEGER NOT NULL, person_id TEXT);
 CREATE INDEX IF NOT EXISTS files_old_p ON files_old (path, ver);
+-- Times staff have asked a manager to fix or add. Nothing changes until a manager says yes.
+CREATE TABLE IF NOT EXISTS fixes (id TEXT PRIMARY KEY, person_id TEXT NOT NULL, punch_id TEXT, date TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, brk INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
+-- Days people can't work.
+CREATE TABLE IF NOT EXISTS away (id TEXT PRIMARY KEY, person_id TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'asked' CHECK (state IN ('asked','ok','no')), at INTEGER NOT NULL, answered_by TEXT);
+CREATE INDEX IF NOT EXISTS away_end ON away (end);
+-- Weeks of hours a manager has signed off. Changing the hours afterwards takes the sign-off away.
+CREATE TABLE IF NOT EXISTS approvals (person_id TEXT NOT NULL, week TEXT NOT NULL, by_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (person_id, week));
+-- Phones that want reminders, what to tell them, and what has already been sent.
+CREATE TABLE IF NOT EXISTS push (hash TEXT PRIMARY KEY, person_id TEXT NOT NULL, endpoint TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS nudges (hash TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, url TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sent (k TEXT PRIMARY KEY, at INTEGER NOT NULL);

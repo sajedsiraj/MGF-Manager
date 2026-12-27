@@ -350,8 +350,6 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
 @media (prefers-contrast: more) { :root { --ink2: var(--ink); --sep: var(--ink2); } }
 @media (max-width: 350px) { .stats .val { font-size: 15px; } .stats .lbl, .btn { white-space: nowrap; } .btn { font-size: 15px; padding-left: 6px; padding-right: 6px; min-width: 0; } .stats > * { padding: 0 7px; }  .stats > :first-child { padding-left: 0; } .fig .cap { font-size: 14px; } .stats.tight .val { font-size: 13px; } }
 
-.boot { position: fixed; inset: 0; z-index: 50; background: #0B0807; display: grid; place-items: center; }
-.boot img { width: min(58vw, 270px); aspect-ratio: 1; animation: breathe 1.4s ease-in-out infinite; }
-@keyframes breathe { 50% { transform: scale(1.05); opacity: .8; } }
-.boot.off { opacity: 0; transition: opacity .35s; pointer-events: none; }
+body.waiting::after { content: ''; position: fixed; left: 50%; top: 45%; width: 74px; height: 74px; margin: -37px; background: url(/icons/logo.webp) center / contain no-repeat; animation: wait 1.5s ease-in-out .5s infinite backwards; }
+@keyframes wait { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
 a.btn { text-decoration: none; }

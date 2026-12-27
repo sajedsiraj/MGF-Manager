@@ -1,0 +1,2 @@
+// Starts the opening straight away, before the rest of the app has loaded. Moving over from the managers' side isn't opening the app, so it's skipped then.
+(() => { const quiet = Opening.mem('quiet'), opened = Opening.mem('opened'); Opening.mem('quiet', null); Opening.mem('opened', '1'); if (quiet || (opened && /^#(shifts|tasks|stock|team|till)$/.test(location.hash))) return; Opening.play(''); })();

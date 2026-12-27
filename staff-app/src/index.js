@@ -6,4 +6,5 @@ const ASSETS = { async fetch(req) {
   const h = { 'Content-Type': p.type, ETag: p.tag, 'Cache-Control': 'public, max-age=86400' }; if ((req.headers.get('If-None-Match') || '').includes(p.tag)) return new Response(null, { status: 304, headers: h });
   return new Response(req.method === 'HEAD' ? null : p.text != null ? p.text : Uint8Array.from(atob(p.b64), (c) => c.charCodeAt(0)), { headers: h });
 } };
-export default { fetch: (req, env) => worker.fetch(req, { DB: env.DB, PIN_KEY: env.PIN_KEY, ASSETS }) };
+const setup = (env) => ({ DB: env.DB, PIN_KEY: env.PIN_KEY, PUSH_KEY: env.PUSH_KEY, APP_URL: env.APP_URL, ASSETS });
+export default { fetch: (req, env, ctx) => worker.fetch(req, setup(env), ctx), scheduled: (ev, env, ctx) => worker.scheduled(ev, setup(env), ctx) };
