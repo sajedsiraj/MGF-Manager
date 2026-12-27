@@ -1,0 +1,211 @@
+// My Grill Friend staff app: the server. Every request is checked here, never in the page.
+// Three kinds of sign-in: a staff phone, a manager phone, and the shop device (which can only clock people in and out with their PIN).
+const MIN = 6e4, HOUR = 36e5, DAY = 864e5, COOKIE = '__Host-mgf';
+const perth = (ms) => new Date(ms + 8 * HOUR).toISOString();                 // Perth never changes its clocks
+const dateOf = (ms) => perth(ms).slice(0, 10), addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
+const mondayOf = (d) => addDays(d, -((new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7)), startOf = (d) => Date.parse(d + 'T00:00:00Z') - 8 * HOUR;
+class Bad extends Error { constructor(msg, status) { super(msg); this.status = status || 400; } }
+
+const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''), enc = new TextEncoder();
+const sha = async (s) => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+const random = (n) => hex(crypto.getRandomValues(new Uint8Array(n))), newId = () => random(9);
+// PINs are short, so they are keyed with a secret that is not in the database.
+async function pinHash(env, salt, pin) {
+  if (!env.PIN_KEY) throw new Error('PIN_KEY is not set');
+  const k = await crypto.subtle.importKey('raw', enc.encode(env.PIN_KEY), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', k, enc.encode(salt + ':' + pin)));
+}
+const same = (a, b) => { if (!a || !b || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
+const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';                            // no 0, 1, I, L or O to mix up
+const newCode = () => { let s = ''; while (s.length < 8) for (const b of crypto.getRandomValues(new Uint8Array(16))) if (b < 248 && s.length < 8) s += LETTERS[b % 31]; return s; };
+
+// ---------- Checking what is sent ----------
+const text = (v, max, what, need) => { if (v == null) v = ''; if (typeof v !== 'string') throw new Bad('Check the ' + what + '.'); v = v.trim(); if (need && !v) throw new Bad('Add the ' + what + '.'); if (v.length > max) throw new Bad('The ' + what + ' is too long.'); return v; };
+const day = (v) => { if (typeof v !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(v) || Number.isNaN(Date.parse(v + 'T00:00:00Z')) || addDays(v, 0) !== v) throw new Bad('Check the date.'); return v; };
+const time = (v) => { if (typeof v !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new Bad('Check the times.'); return v; };
+const pinOk = (v) => { if (typeof v !== 'string' || !/^\d{4}$/.test(v)) throw new Bad('A PIN is 4 numbers.'); return v; };
+const oneOf = (v, l, what) => { if (!l.includes(v)) throw new Bad('Check the ' + what + '.'); return v; };
+const rate = (v) => { if (v == null || v === '') return null; if (typeof v !== 'number' || !(v >= 0 && v <= 500)) throw new Bad('Check the pay rate.'); return Math.round(v * 100) / 100; };
+
+// ---------- Actions ----------
+const all = async (q) => (await q.all()).results;
+const log = (c, what) => c.db.prepare('INSERT INTO log (at, person_id, what) VALUES (?, ?, ?)').bind(c.now, c.me ? c.me.id : null, what);
+async function limit(c, key, max, within, msg) {
+  const r = await c.db.prepare('SELECT COUNT(*) n FROM attempts WHERE k = ? AND at > ?').bind(key, c.now - within).first(); if (r.n >= max) throw new Bad(msg, 429);
+}
+const failed = (c, key) => c.db.batch([c.db.prepare('INSERT INTO attempts (k, at) VALUES (?, ?)').bind(key, c.now), c.db.prepare('DELETE FROM attempts WHERE at < ?').bind(c.now - DAY)]);
+const person = async (c, id) => { const p = typeof id === 'string' && await c.db.prepare('SELECT * FROM people WHERE id = ? AND active = 1').bind(id).first(); if (!p) throw new Bad('That person isn’t on the team any more.', 404); return p; };
+
+async function join(c, b) {
+  const key = 'join:' + c.ip; await limit(c, key, 10, 15 * MIN, 'Too many tries. Wait 15 minutes and try again.');
+  const code = String(b.code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), hash = await sha('invite:' + code);
+  const inv = code.length === 8 && await c.db.prepare('SELECT * FROM invites WHERE hash = ? AND expires > ? AND uses > 0').bind(hash, c.now).first();
+  if (!inv) { await failed(c, key); throw new Bad('That code didn’t work. Ask a manager for a new one.', 403); }
+  const p = inv.person_id ? await person(c, inv.person_id) : null;
+  if (p && !p.pin && b.pin == null) return { need: 'pin', name: p.name };
+  const pin = p && !p.pin ? pinOk(b.pin) : null, token = random(32);
+  // Taking a use and checking there was one left happen together, so a code can't be used more times than allowed.
+  const took = await c.db.prepare('UPDATE invites SET uses = uses - 1 WHERE hash = ? AND uses > 0').bind(hash).run(); if (!took.meta.changes) throw new Bad('That code has been used up. Ask a manager for a new one.', 403);
+  const q = [c.db.prepare('INSERT INTO sessions (hash, id, person_id, kind, label, created, seen) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(await sha('session:' + token), newId(), inv.person_id, inv.kind, c.device, c.now, c.now)];
+  if (pin) { const salt = random(12); q.push(c.db.prepare('UPDATE people SET pin = ?, salt = ? WHERE id = ?').bind(await pinHash(c.env, salt, pin), salt, p.id)); }
+  q.push(c.db.prepare('INSERT INTO log (at, person_id, what) VALUES (?, ?, ?)').bind(c.now, inv.person_id, inv.kind === 'shop' ? 'Shop device set up' : 'Signed in on a phone')); await c.db.batch(q);
+  c.cookie = COOKIE + '=' + token + '; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=' + 180 * 86400; return { ok: true };
+}
+async function leave(c) { await c.db.prepare('DELETE FROM sessions WHERE hash = ?').bind(c.session.hash).run(); c.cookie = COOKIE + '=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0'; return { ok: true }; }
+
+const OPEN = 'out_at IS NULL AND missing = 0 AND removed = 0';
+async function clockFor(c, who, act, via, where, dist) {
+  oneOf(act, ['in', 'out', 'break', 'back'], 'button'); const db = c.db; let open = await db.prepare('SELECT * FROM punches WHERE person_id = ? AND ' + OPEN).bind(who).first();
+  // Left open far longer than a shift: someone forgot to clock out. Keep it for a manager to fix.
+  if (open && c.now - open.in_at > 16 * HOUR) { await db.prepare('UPDATE punches SET missing = 1 WHERE id = ?').bind(open.id).run(); open = null; if (act !== 'in') throw new Bad('Your last clock-in was too long ago. A manager needs to fix it.', 409); }
+  if (act === 'in') {
+    if (open) throw new Bad('You’re already clocked in.', 409);
+    const r = await db.prepare('INSERT OR IGNORE INTO punches (id, person_id, in_at, in_via, in_where, in_dist) VALUES (?, ?, ?, ?, ?, ?)').bind(newId(), who, c.now, via, where, dist).run(); if (!r.meta.changes) throw new Bad('You’re already clocked in.', 409);
+  } else {
+    if (!open) throw new Bad('You’re not clocked in.', 409); const brk = open.brk_at ? Math.max(0, Math.floor(c.now / MIN) - Math.floor(open.brk_at / MIN)) : 0;
+    if (act === 'break' && open.brk_at) throw new Bad('You’re already on a break.', 409); if (act === 'back' && !open.brk_at) throw new Bad('You’re not on a break.', 409);
+    if (act === 'break') await db.prepare('UPDATE punches SET brk_at = ? WHERE id = ? AND brk_at IS NULL AND ' + OPEN).bind(c.now, open.id).run();
+    if (act === 'back') await db.prepare('UPDATE punches SET brk_at = NULL, brk_min = brk_min + ? WHERE id = ? AND brk_at = ?').bind(brk, open.id, open.brk_at).run();
+    if (act === 'out') await db.prepare('UPDATE punches SET out_at = ?, out_via = ?, out_where = ?, out_dist = ?, brk_at = NULL, brk_min = brk_min + ? WHERE id = ? AND ' + OPEN).bind(c.now, via, where, dist, brk, open.id).run();
+  }
+  return { ok: true, at: c.now };
+}
+async function punch(c, b) {
+  // The phone's position is only used to work out how far it is from the shop. The position itself is never saved.
+  const shop = await c.db.prepare("SELECT v FROM settings WHERE k = 'shop'").first(); let where = null, dist = null;
+  if (shop) {
+    const g = b.geo, ok = (v, m) => typeof v === 'number' && Math.abs(v) <= m;
+    if (g && ok(g.lat, 90) && ok(g.lng, 180)) { const s = JSON.parse(shop.v), r = Math.PI / 180, a = Math.sin((g.lat - s.lat) * r / 2) ** 2 + Math.cos(s.lat * r) * Math.cos(g.lat * r) * Math.sin((g.lng - s.lng) * r / 2) ** 2; dist = Math.round(2 * 6371e3 * Math.asin(Math.min(1, Math.sqrt(a))) / 10) * 10; where = dist - Math.min(200, Math.max(0, Number(g.acc) || 0)) > 150 ? 'away' : 'near'; } else where = 'off';
+  }
+  return clockFor(c, c.me.id, b.act, 'phone', where, dist);
+}
+async function shopPunch(c, b) {
+  const p = await person(c, b.person), key = 'pin:' + p.id; await limit(c, key, 5, 10 * MIN, 'Too many wrong PINs. Wait 10 minutes or ask a manager.');
+  if (!p.pin) throw new Bad('You haven’t picked a PIN yet. Ask a manager for a code.', 403);
+  if (!same(await pinHash(c.env, p.salt, String(b.pin || '')), p.pin)) { await failed(c, key); throw new Bad('Wrong PIN. Try again.', 403); }
+  await c.db.prepare('DELETE FROM attempts WHERE k = ?').bind(key).run(); return clockFor(c, p.id, b.act, 'shop', null, null);
+}
+
+const periodOf = (t, now) => (t.kind === 'weekly' ? mondayOf(dateOf(now)) : dateOf(now));
+async function tick(c, b) {
+  const t = await c.db.prepare('SELECT * FROM tasks WHERE id = ? AND active = 1').bind(String(b.id)).first(), boss = c.me.role === 'manager';
+  if (!t || t.kind === 'duty' || (t.person_id && t.person_id !== c.me.id && !boss)) throw new Bad('That task isn’t on your list any more.', 404); const period = periodOf(t, c.now);
+  if (b.on) await c.db.prepare('INSERT OR IGNORE INTO ticks (task_id, period, person_id, at) VALUES (?, ?, ?, ?)').bind(t.id, period, c.me.id, c.now).run();
+  else { const r = await c.db.prepare('DELETE FROM ticks WHERE task_id = ? AND period = ?' + (boss ? '' : ' AND person_id = ?')).bind(...[t.id, period].concat(boss ? [] : [c.me.id])).run(); if (!r.meta.changes && !boss) throw new Bad('Someone else ticked that one off.', 409); }
+  return { ok: true };
+}
+async function stockCheck(c, b) {
+  if (!Array.isArray(b.items) || !b.items.length || b.items.length > 300) throw new Bad('Mark at least one item.');
+  const known = new Set((await all(c.db.prepare('SELECT id FROM stock WHERE active = 1'))).map((x) => x.id)), rows = b.items.filter((i) => i && known.has(i.id)); rows.forEach((i) => oneOf(i.state, ['ok', 'low', 'out'], 'stock level'));
+  if (rows.length) await c.db.batch(rows.flatMap((i) => [c.db.prepare('UPDATE stock SET state = ?, at = ?, person_id = ? WHERE id = ?').bind(i.state, c.now, c.me.id, i.id), c.db.prepare('INSERT INTO stock_log (stock_id, state, person_id, at) VALUES (?, ?, ?, ?)').bind(i.id, i.state, c.me.id, c.now)]));
+  return { ok: true, saved: rows.length };
+}
+
+// ---------- Managers only ----------
+async function savePerson(c, b) {
+  const name = text(b.name, 40, 'name', true), role = oneOf(b.role, ['staff', 'manager'], 'role'), r = [rate(b.rate), rate(b.rate_sat), rate(b.rate_sun)];
+  if ((await all(c.db.prepare('SELECT id, name FROM people WHERE active = 1'))).some((p) => p.id !== b.id && p.name.toLowerCase() === name.toLowerCase())) throw new Bad('Someone called ' + name + ' is already on the team. Add an initial.');
+  if (!b.id) { const id = newId(); await c.db.batch([c.db.prepare('INSERT INTO people (id, name, role, rate, rate_sat, rate_sun, created) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, name, role, ...r, c.now), log(c, 'Added ' + name)]); return { ok: true, id }; }
+  const p = await person(c, b.id); if (p.id === c.me.id && role !== 'manager') throw new Bad('You can’t take yourself off managers. Ask another manager.');
+  await c.db.batch([c.db.prepare('UPDATE people SET name = ?, role = ?, rate = ?, rate_sat = ?, rate_sun = ? WHERE id = ?').bind(name, role, ...r, p.id), log(c, 'Changed ' + p.name + (p.role !== role ? ' to ' + role : '') + (p.rate !== r[0] || p.rate_sat !== r[1] || p.rate_sun !== r[2] ? ', pay ' + [p.rate, p.rate_sat, p.rate_sun].join('/') + ' to ' + r.join('/') : ''))]); return { ok: true, id: p.id };
+}
+async function removePerson(c, b) {
+  const p = await person(c, b.id); if (p.id === c.me.id) throw new Bad('You can’t remove yourself. Ask another manager.');
+  // Their hours are kept: time records have to be held on to after someone leaves.
+  await c.db.batch([c.db.prepare('UPDATE people SET active = 0, pin = NULL, salt = NULL WHERE id = ?').bind(p.id), c.db.prepare('DELETE FROM sessions WHERE person_id = ?').bind(p.id), c.db.prepare('DELETE FROM invites WHERE person_id = ?').bind(p.id), c.db.prepare('DELETE FROM shifts WHERE person_id = ? AND date > ?').bind(p.id, dateOf(c.now)), c.db.prepare('UPDATE punches SET missing = 1 WHERE person_id = ? AND ' + OPEN).bind(p.id), c.db.prepare('UPDATE tasks SET active = 0 WHERE person_id = ?').bind(p.id), log(c, 'Removed ' + p.name)]); return { ok: true };
+}
+async function invite(c, b) {
+  const shop = b.shop === true, p = shop ? null : await person(c, b.id), code = newCode(), q = [c.db.prepare('DELETE FROM invites WHERE expires < ? OR ' + (shop ? "kind = 'shop'" : 'person_id = ?')).bind(...(shop ? [c.now] : [c.now, p.id]))];
+  if (p && b.newPin) q.push(c.db.prepare('UPDATE people SET pin = NULL, salt = NULL WHERE id = ?').bind(p.id), c.db.prepare('DELETE FROM attempts WHERE k = ?').bind('pin:' + p.id));
+  // Three uses, because an iPhone's home screen app signs in separately from Safari.
+  q.push(c.db.prepare('INSERT INTO invites (hash, person_id, kind, expires, uses) VALUES (?, ?, ?, ?, ?)').bind(await sha('invite:' + code), p ? p.id : null, shop ? 'shop' : 'phone', c.now + (shop ? HOUR : 2 * DAY), shop ? 1 : 3), log(c, shop ? 'Made a shop device code' : 'Made a sign-in code for ' + p.name + (b.newPin ? ', new PIN' : ''))); await c.db.batch(q); return { ok: true, code };
+}
+async function signOut(c, b) {
+  if (b.session) await c.db.prepare("DELETE FROM sessions WHERE id = ? AND kind = 'shop'").bind(String(b.session)).run(); else { const p = await person(c, b.id); await c.db.batch([c.db.prepare('DELETE FROM sessions WHERE person_id = ? AND hash <> ?').bind(p.id, c.session.hash), c.db.prepare('DELETE FROM invites WHERE person_id = ?').bind(p.id), log(c, 'Signed ' + p.name + ' out')]); } return { ok: true };
+}
+async function saveShift(c, b) {
+  const date = day(b.date), start = time(b.start), end = time(b.end), note = text(b.note, 80, 'note'); if (start === end) throw new Bad('The start and finish are the same.');
+  const who = [...new Set(Array.isArray(b.people) ? b.people : [])]; if (!who.length || who.length > 40) throw new Bad('Pick who’s working.'); const ps = []; for (const id of who) ps.push(await person(c, id));
+  const q = []; if (b.id) q.push(c.db.prepare('DELETE FROM shifts WHERE id = ?').bind(String(b.id))); ps.forEach((p) => q.push(c.db.prepare('INSERT INTO shifts (id, person_id, date, start, end, note) VALUES (?, ?, ?, ?, ?, ?)').bind(newId(), p.id, date, start, end, note))); await c.db.batch(q); return { ok: true };
+}
+async function dropShift(c, b) { await c.db.prepare('DELETE FROM shifts WHERE id = ?').bind(String(b.id)).run(); return { ok: true }; }
+async function copyWeek(c, b) {
+  const to = mondayOf(day(b.to)), from = addDays(to, -7); if ((await c.db.prepare('SELECT COUNT(*) n FROM shifts WHERE date BETWEEN ? AND ?').bind(to, addDays(to, 6)).first()).n) throw new Bad('That week already has shifts.', 409);
+  const rows = await all(c.db.prepare('SELECT s.* FROM shifts s JOIN people p ON p.id = s.person_id AND p.active = 1 WHERE s.date BETWEEN ? AND ?').bind(from, addDays(from, 6))); if (!rows.length) throw new Bad('The week before has no shifts to copy.');
+  await c.db.batch(rows.map((s) => c.db.prepare('INSERT INTO shifts (id, person_id, date, start, end, note) VALUES (?, ?, ?, ?, ?, ?)').bind(newId(), s.person_id, addDays(s.date, 7), s.start, s.end, s.note))); return { ok: true, n: rows.length };
+}
+async function saveTask(c, b) {
+  const title = text(b.title, 120, 'task', true), notes = text(b.notes, 1000, 'notes'), kind = oneOf(b.kind, ['duty', 'daily', 'weekly'], 'type'), wd = kind === 'weekly' ? oneOf(b.weekday, [0, 1, 2, 3, 4, 5, 6], 'day') : null, who = b.person ? (await person(c, b.person)).id : null;
+  if (b.id) await c.db.prepare('UPDATE tasks SET title = ?, notes = ?, kind = ?, weekday = ?, person_id = ? WHERE id = ?').bind(title, notes, kind, wd, who, String(b.id)).run(); else await c.db.prepare('INSERT INTO tasks (id, title, notes, kind, weekday, person_id, created) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(newId(), title, notes, kind, wd, who, c.now).run(); return { ok: true };
+}
+async function dropTask(c, b) { await c.db.prepare('UPDATE tasks SET active = 0 WHERE id = ?').bind(String(b.id)).run(); return { ok: true }; }
+async function saveStock(c, b) {
+  const name = text(b.name, 80, 'item', true), cat = text(b.category, 40, 'category'); if ((await all(c.db.prepare('SELECT id, name FROM stock WHERE active = 1'))).some((x) => x.id !== b.id && x.name.toLowerCase() === name.toLowerCase())) throw new Bad(name + ' is already on the list.');
+  if (b.id) await c.db.prepare('UPDATE stock SET name = ?, category = ? WHERE id = ?').bind(name, cat, String(b.id)).run(); else await c.db.prepare('INSERT INTO stock (id, name, category) VALUES (?, ?, ?)').bind(newId(), name, cat).run(); return { ok: true };
+}
+async function dropStock(c, b) { await c.db.prepare('UPDATE stock SET active = 0 WHERE id = ?').bind(String(b.id)).run(); return { ok: true }; }
+const FIELDS = 'id, person_id, in_at, out_at, brk_at, brk_min, in_via, out_via, in_where, out_where, in_dist, out_dist, note, missing, edited_at';
+async function hours(c, b) {
+  const m = mondayOf(day(b.week)), a = startOf(m), z = startOf(addDays(m, 7));
+  return { week: m, punches: await all(c.db.prepare('SELECT ' + FIELDS + ' FROM punches WHERE removed = 0 AND in_at >= ? AND in_at < ? ORDER BY in_at').bind(a, z)), names: Object.fromEntries((await all(c.db.prepare('SELECT DISTINCT p.id, p.name, p.rate, p.rate_sat, p.rate_sun FROM people p JOIN punches x ON x.person_id = p.id WHERE x.removed = 0 AND x.in_at >= ? AND x.in_at < ?').bind(a, z))).map((p) => [p.id, p])) };
+}
+async function savePunch(c, b) {
+  const date = day(b.date), a = startOf(date) + (Number(time(b.start).slice(0, 2)) * 60 + Number(b.start.slice(3))) * MIN; let z = startOf(date) + (Number(time(b.end).slice(0, 2)) * 60 + Number(b.end.slice(3))) * MIN; if (z === a) throw new Bad('The start and finish are the same.'); if (z < a) z += DAY;
+  const brk = b.brk; if (!Number.isInteger(brk) || brk < 0 || brk * MIN >= z - a) throw new Bad('The break is longer than the shift.'); if (z > c.now + MIN) throw new Bad('That hasn’t happened yet. Check the date and times.'); if (z - a > 16 * HOUR) throw new Bad('That’s more than 16 hours. Check the times.');
+  const note = text(b.note, 200, 'note'), old = b.id ? await c.db.prepare('SELECT * FROM punches WHERE id = ? AND removed = 0').bind(String(b.id)).first() : null; if (b.id && !old) throw new Bad('That entry is gone.', 404);
+  const who = old ? old.person_id : (await person(c, b.person)).id; if (await c.db.prepare('SELECT 1 x FROM punches WHERE person_id = ? AND id <> ? AND removed = 0 AND missing = 0 AND in_at < ? AND COALESCE(out_at, ?) > ?').bind(who, old ? old.id : '', z, c.now, a).first()) throw new Bad('That overlaps other hours for the same person.', 409);
+  if (old) await c.db.batch([c.db.prepare('UPDATE punches SET in_at = ?, out_at = ?, brk_at = NULL, brk_min = ?, note = ?, missing = 0, out_via = COALESCE(out_via, ?), edited_by = ?, edited_at = ? WHERE id = ?').bind(a, z, brk, note, 'manager', c.me.id, c.now, old.id), log(c, 'Changed hours ' + old.id + ' from ' + perth(old.in_at).slice(0, 16) + ' to ' + (old.out_at ? perth(old.out_at).slice(0, 16) : 'open') + ', break ' + old.brk_min + ' into ' + perth(a).slice(0, 16) + ' to ' + perth(z).slice(0, 16) + ', break ' + brk)]);
+  else await c.db.batch([c.db.prepare("INSERT INTO punches (id, person_id, in_at, out_at, brk_min, in_via, out_via, note, edited_by, edited_at) VALUES (?, ?, ?, ?, ?, 'manager', 'manager', ?, ?, ?)").bind(newId(), who, a, z, brk, note, c.me.id, c.now), log(c, 'Added hours for ' + who + ', ' + perth(a).slice(0, 16) + ' to ' + perth(z).slice(0, 16))]); return { ok: true };
+}
+async function dropPunch(c, b) { await c.db.batch([c.db.prepare('UPDATE punches SET removed = 1, edited_by = ?, edited_at = ? WHERE id = ?').bind(c.me.id, c.now, String(b.id)), log(c, 'Removed hours ' + String(b.id).slice(0, 40))]); return { ok: true }; }
+async function setShop(c, b) { if (typeof b.lat !== 'number' || typeof b.lng !== 'number' || Math.abs(b.lat) > 90 || Math.abs(b.lng) > 180) throw new Bad('Couldn’t read this phone’s location.'); await c.db.batch([c.db.prepare("INSERT INTO settings (k, v) VALUES ('shop', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(JSON.stringify({ lat: b.lat, lng: b.lng })), log(c, 'Set the shop’s location')]); return { ok: true }; }
+
+// ---------- What each kind of sign-in gets to see ----------
+async function state(c) {
+  if (!c.session) return { kind: 'none' }; const db = c.db, date = dateOf(c.now), mon = mondayOf(date);
+  const [people, open] = await Promise.all([all(db.prepare('SELECT id, name, role, pin IS NOT NULL AS ready FROM people WHERE active = 1 ORDER BY name COLLATE NOCASE')), all(db.prepare('SELECT person_id, in_at, brk_at FROM punches WHERE in_at > ? AND ' + OPEN).bind(c.now - 16 * HOUR))]);
+  if (c.session.kind === 'shop') return { kind: 'shop', now: c.now, people: people.map((p) => { const o = open.find((x) => x.person_id === p.id); return { id: p.id, name: p.name, ready: !!p.ready, on: o ? (o.brk_at ? 'break' : 'in') : '' }; }) };
+  const boss = c.me.role === 'manager', [shifts, tasks, ticks, stock, mine, shop] = await Promise.all([
+    all(db.prepare('SELECT id, person_id, date, start, end, note FROM shifts WHERE date BETWEEN ? AND ? ORDER BY date, start').bind(addDays(mon, -28), addDays(mon, 62))),
+    all(boss ? db.prepare('SELECT id, title, notes, kind, weekday, person_id FROM tasks WHERE active = 1 ORDER BY created') : db.prepare('SELECT id, title, notes, kind, weekday, person_id FROM tasks WHERE active = 1 AND (person_id IS NULL OR person_id = ?) ORDER BY created').bind(c.me.id)),
+    all(db.prepare('SELECT x.task_id, x.period, x.person_id, x.at FROM ticks x JOIN tasks t ON t.id = x.task_id WHERE x.period = CASE t.kind WHEN \'weekly\' THEN ? ELSE ? END').bind(mon, date)),
+    all(db.prepare('SELECT id, name, category, state, at, person_id FROM stock WHERE active = 1 ORDER BY category, name COLLATE NOCASE')),
+    all(db.prepare('SELECT ' + FIELDS + ' FROM punches WHERE person_id = ? AND removed = 0 AND in_at >= ? ORDER BY in_at').bind(c.me.id, startOf(addDays(mon, -28)))), db.prepare("SELECT 1 x FROM settings WHERE k = 'shop'").first()]);
+  const seen = new Set(tasks.map((t) => t.id)), out = { kind: c.me.role, now: c.now, me: { id: c.me.id, name: c.me.name, rate: c.me.rate, rate_sat: c.me.rate_sat, rate_sun: c.me.rate_sun }, people: people.map((p) => ({ id: p.id, name: p.name })), shifts, tasks, ticks: ticks.filter((t) => seen.has(t.task_id)), stock, mine, shopSet: !!shop };
+  if (!boss) return out;
+  const [team, phones, devices, fix, came] = await Promise.all([all(db.prepare('SELECT id, name, role, rate, rate_sat, rate_sun, pin IS NOT NULL AS ready FROM people WHERE active = 1 ORDER BY name COLLATE NOCASE')), all(db.prepare('SELECT person_id, COUNT(*) n FROM sessions WHERE person_id IS NOT NULL GROUP BY person_id')), all(db.prepare("SELECT id, label, seen FROM sessions WHERE kind = 'shop' ORDER BY created")), all(db.prepare('SELECT ' + FIELDS + ' FROM punches WHERE removed = 0 AND (missing = 1 OR (out_at IS NULL AND in_at <= ?)) ORDER BY in_at').bind(c.now - 16 * HOUR)), all(db.prepare('SELECT DISTINCT person_id FROM punches WHERE removed = 0 AND in_at > ?').bind(c.now - 12 * HOUR))]);
+  return Object.assign(out, { came: came.map((x) => x.person_id), team: team.map((p) => Object.assign(p, { ready: !!p.ready, phones: (phones.find((x) => x.person_id === p.id) || {}).n || 0 })), open, devices, fix, gone: Object.fromEntries((await all(db.prepare('SELECT id, name FROM people WHERE active = 0'))).map((p) => [p.id, p.name])) });
+}
+
+const ACTIONS = {
+  state: ['anyone', state], join: ['anyone', join], leave: ['signedin', leave], shopPunch: ['shop', shopPunch], punch: ['person', punch], tick: ['person', tick], stockCheck: ['person', stockCheck],
+  savePerson: ['manager', savePerson], removePerson: ['manager', removePerson], invite: ['manager', invite], signOut: ['manager', signOut], saveShift: ['manager', saveShift], dropShift: ['manager', dropShift], copyWeek: ['manager', copyWeek], saveTask: ['manager', saveTask], dropTask: ['manager', dropTask],
+  saveStock: ['manager', saveStock], dropStock: ['manager', dropStock], hours: ['manager', hours], savePunch: ['manager', savePunch], dropPunch: ['manager', dropPunch], setShop: ['manager', setShop]
+};
+const allowed = { anyone: () => true, signedin: (c) => !!c.session, shop: (c) => !!c.session && c.session.kind === 'shop', person: (c) => !!c.me, manager: (c) => !!c.me && c.me.role === 'manager' };
+
+const HEADERS = { 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()', 'Strict-Transport-Security': 'max-age=31536000', 'X-Robots-Tag': 'noindex, nofollow' };
+const reply = (body, status, cookie) => { const h = new Headers(HEADERS); h.set('Content-Type', 'application/json'); h.set('Cache-Control', 'no-store'); if (cookie) h.append('Set-Cookie', cookie); return new Response(JSON.stringify(body), { status: status || 200, headers: h }); };
+
+async function api(req, env, url) {
+  const a = Object.hasOwn(ACTIONS, url.pathname.slice(5)) ? ACTIONS[url.pathname.slice(5)] : null; if (!a) return reply({ error: 'Not found.' }, 404); if (req.method !== 'POST') return reply({ error: 'Not allowed.' }, 405);
+  // Only this app's own page may call the server.
+  if (req.headers.get('Origin') !== url.origin || !(req.headers.get('Content-Type') || '').startsWith('application/json')) return reply({ error: 'Not allowed.' }, 403);
+  const raw = await req.text(); if (raw.length > 50000) return reply({ error: 'That’s too much at once.' }, 413); let b; try { b = JSON.parse(raw || '{}'); } catch (e) { b = null; } if (!b || typeof b !== 'object' || Array.isArray(b)) return reply({ error: 'Something was missing.' }, 400);
+  const ua = req.headers.get('User-Agent') || '', c = { env, db: env.DB, now: Date.now(), ip: req.headers.get('CF-Connecting-IP') || 'local', device: /iPad/.test(ua) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Macintosh/.test(ua) ? 'Mac or iPad' : /Windows/.test(ua) ? 'Windows' : 'Browser', session: null, me: null, cookie: null };
+  const m = new RegExp('(?:^|; )' + COOKIE + '=([0-9a-f]{64})').exec(req.headers.get('Cookie') || '');
+  if (m) {
+    c.session = await c.db.prepare('SELECT * FROM sessions WHERE hash = ? AND seen > ?').bind(await sha('session:' + m[1]), c.now - 180 * DAY).first();
+    if (c.session && c.session.person_id) { c.me = await c.db.prepare('SELECT * FROM people WHERE id = ? AND active = 1').bind(c.session.person_id).first(); if (!c.me) c.session = null; }
+    if (c.session && c.now - c.session.seen > DAY) { await c.db.prepare('UPDATE sessions SET seen = ? WHERE hash = ?').bind(c.now, c.session.hash).run(); c.cookie = COOKIE + '=' + m[1] + '; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=' + 180 * 86400; }
+  }
+  if (!allowed[a[0]](c)) return reply({ error: c.session ? 'Only a manager can do that.' : 'Sign in first.' }, c.session ? 403 : 401);
+  return reply(await a[1](c, b), 200, c.cookie);
+}
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (url.pathname.startsWith('/api/')) { try { return await api(req, env, url); } catch (e) { if (e instanceof Bad) return reply({ error: e.message }, e.status); console.error(e.stack || e); return reply({ error: 'Something went wrong. Try again.' }, 500); } }
+    const r = await env.ASSETS.fetch(req), h = new Headers(r.headers); for (const k in HEADERS) h.set(k, HEADERS[k]); if (!/^\/icons\//.test(url.pathname)) h.set('Cache-Control', 'no-cache'); return new Response(r.body, { status: r.status, headers: h });
+  }
+};

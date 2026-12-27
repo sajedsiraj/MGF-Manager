@@ -1,0 +1,17 @@
+CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('staff','manager')), pin TEXT, salt TEXT, rate REAL, rate_sat REAL, rate_sun REAL, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, person_id TEXT, kind TEXT NOT NULL CHECK (kind IN ('phone','shop')), label TEXT, created INTEGER NOT NULL, seen INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, person_id TEXT, kind TEXT NOT NULL, expires INTEGER NOT NULL, uses INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS attempts (k TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS attempts_k ON attempts (k, at);
+CREATE TABLE IF NOT EXISTS shifts (id TEXT PRIMARY KEY, person_id TEXT NOT NULL, date TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS shifts_date ON shifts (date);
+CREATE TABLE IF NOT EXISTS punches (id TEXT PRIMARY KEY, person_id TEXT NOT NULL, in_at INTEGER NOT NULL, out_at INTEGER, brk_at INTEGER, brk_min INTEGER NOT NULL DEFAULT 0, in_via TEXT NOT NULL, out_via TEXT, in_where TEXT, out_where TEXT, in_dist INTEGER, out_dist INTEGER, note TEXT NOT NULL DEFAULT '', missing INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0, edited_by TEXT, edited_at INTEGER);
+CREATE INDEX IF NOT EXISTS punches_in ON punches (in_at);
+-- Nobody can be clocked in twice at once, even if two taps arrive together.
+CREATE UNIQUE INDEX IF NOT EXISTS punches_open ON punches (person_id) WHERE out_at IS NULL AND missing = 0 AND removed = 0;
+CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL CHECK (kind IN ('duty','daily','weekly')), weekday INTEGER, person_id TEXT, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ticks (task_id TEXT NOT NULL, period TEXT NOT NULL, person_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (task_id, period));
+CREATE TABLE IF NOT EXISTS stock (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '', state TEXT, at INTEGER, person_id TEXT, active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS stock_log (stock_id TEXT NOT NULL, state TEXT NOT NULL, person_id TEXT, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS log (at INTEGER NOT NULL, person_id TEXT, what TEXT NOT NULL);

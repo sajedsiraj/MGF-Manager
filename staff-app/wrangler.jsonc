@@ -1,0 +1,10 @@
+{
+  "name": "mgf-staff",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-01",
+  "build": { "command": "node build.mjs", "watch_dir": "public" },
+  "d1_databases": [{ "binding": "DB", "database_name": "mgf-staff", "database_id": "ec5801c7-6e45-459e-b9a4-8ce74dbf85f8" }],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true }
+}

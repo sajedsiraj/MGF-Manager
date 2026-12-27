@@ -969,6 +969,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     if (undated.length) evRows.push(row({ lead: calTile(''), t: plural(undated.length, 'event') + ' without a date', s: undated.map((e) => e.title).join(', '), clip: true, href: '#planning' }));
     evRows.push(row({ lead: h('span.cal', icon('check')), t: 'Menu updates', v: todo.length ? count(todo.length) + ' to do' : 'All done', soft: true, href: '#planning' }));
     if (buy.length) evRows.push(row({ lead: h('span.cal', icon('costs')), t: 'Shopping list', s: buy.map((x) => x.text).join(', '), clip: true, v: count(buy.length) + ' to buy', soft: true, href: '#shopping' }));
+    evRows.push(row({ lead: h('span.cal', icon('cal')), t: 'Staff app', s: 'Shifts, hours, tasks and stock checks', href: 'https://mgf-staff.ssajedsiraj.workers.dev' }));
     return [
       head('Today', fmtDay(t, { weekday: 'long', day: 'numeric', month: 'long' })), connectBanner(),
       h('div.cols',
