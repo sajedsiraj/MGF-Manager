@@ -4,6 +4,10 @@
   python3 tools/update.py status          what is in, what is still missing, recent costs
   python3 tools/update.py add facts.json  check the figures, then write them (nothing is written if a check fails)
   python3 tools/update.py add facts.json --dry
+  python3 tools/update.py file data.json  fill the gaps from the Abacus and Next Order export Sajed pushes (also takes --dry)
+
+Delivery figures from that export go in straight away and are listed under "early". The figures Uber Eats, DoorDash and
+Next Order email later replace them without "replace": true.
 
 facts.json (every part is optional):
 {
@@ -58,8 +62,8 @@ def pair(v, what):
 
 
 def add(D, F):
-    log, miss, no, ab, rep = [], D.setdefault('missing', {}), D['nextorder']['days'], D['abacus']['days'], F.get('replace') is True
-    unknown = set(F) - {'abacus', 'doordash', 'web', 'uber', 'payouts', 'bills', 'replace'}
+    log, miss, early, no, ab, rep = [], D.setdefault('missing', {}), D.setdefault('early', {}), D['nextorder']['days'], D['abacus']['days'], F.get('replace') is True
+    unknown = set(F) - {'abacus', 'doordash', 'web', 'uber', 'payouts', 'bills', 'replace', 'export'}
     need(not unknown, f'Unknown parts: {sorted(unknown)}')
     came = {}                             # date -> {source: channel values}
     for d, x in F.get('abacus', {}).items():
@@ -70,7 +74,8 @@ def add(D, F):
         need(s == 0 or 1 / 1.12 <= x['n'] / s, f'Abacus {d}: more than 10% GST between {s} and {x["n"]}')
         need((s > 0) == (x['t'] > 0) and int(x['t']) == x['t'], f'Abacus {d}: {x["t"]} orders for {s}')
         need(len(h) in (0, 24), f'Abacus {d}: hours need 24 figures')
-        need(not any(h) or near(sum(h), s, 1), f'Abacus {d}: hours come to {sum(h):.2f}, sales are {s}')
+        whole = all(q == int(q) for q in h)      # the export rounds each hour to a dollar
+        need(not any(h) or near(sum(h), s, max(1, .5 * sum(q > 0 for q in h)) if whole else 1), f'Abacus {d}: hours come to {sum(h):.2f}, sales are {s}')
         need(not pay or near(sum(pay.values()), s, 1), f'Abacus {d}: payments come to {sum(pay.values()):.2f}, sales are {s}')
         v = {'s': r2(s), 'n': r2(x['n']), 't': int(x['t']), 'd': r2(abs(x.get('d') or 0)), 'h': [r2(q) for q in h], 'pay': pay}
         came.setdefault(d, {})['Dine in'] = v
@@ -80,6 +85,8 @@ def add(D, F):
         if not okday(d, 'Website'): continue
         need(set(x) <= set(WEB), f'Website {d}: order types must be {WEB}, got {list(x)}')
         if all(pair(v, f'Website {d}') for v in x.values()): came.setdefault(d, {})['Website orders'] = {k: [r2(v[0]), int(v[1])] for k, v in x.items()}
+    for d, x in F.get('export', {}).items():
+        if okday(d, 'Export') and all(pair(v, f'{k} {d}') for w in x.values() for k, v in w.items()): came.setdefault(d, {}).update(x)
     weeks = D['payouts']['weeks']
     for u in F.get('uber', []):
         m, store = u['week'], u.get('store', 'Uber Eats')
@@ -113,7 +120,8 @@ def add(D, F):
     D['through'] = top
     for d in sorted(came):
         for k, v in came[d].items():
-            waiting = k in miss.get(d, [])
+            waiting = k in miss.get(d, []) or k in early.get(d, [])
+            guess = k in F.get('export', {}).get(d, {})
             if k == 'Dine in':
                 old = ab.get(d)
                 if not waiting and old == v: continue
@@ -130,10 +138,12 @@ def add(D, F):
                 web = r2(sum(n['ch'][a][0] for a in WEB if a in n['ch']))
                 n['pay'] = {a: b for a, b in {'Uber Eats': n['ch'].get('Uber Eats', [0])[0], 'DoorDash': n['ch'].get('DoorDash', [0])[0], 'Online card': web}.items() if b}
                 log.append(f'{k} {d}: ' + (', '.join(f'{b[0]} from {b[1]}' for b in new.values()) or 'no orders'))
-            if waiting: miss[d].remove(k)
-            if d in miss and not miss[d]: del miss[d]
+            for m in (miss, early):
+                if k in m.get(d, []): m[d].remove(k)
+                if d in m and not m[d]: del m[d]
+            if guess: early.setdefault(d, []).append(k)
     for k in ('abacus', 'nextorder'): D[k]['days'] = dict(sorted(D[k]['days'].items()))
-    D['missing'] = dict(sorted(miss.items())); D['payouts']['weeks'] = {k: v for k, v in sorted(weeks.items()) if v}
+    D['missing'] = dict(sorted(miss.items())); D['early'] = dict(sorted(early.items())); D['payouts']['weeks'] = {k: v for k, v in sorted(weeks.items()) if v}
 
     E = D['expenses']; seen = E.setdefault('bills', [])
     for b in F.get('bills', []):
@@ -152,9 +162,32 @@ def add(D, F):
     return log
 
 
+def from_file(D, N):
+    """Fills only what is missing. Today is left out because it isn't finished."""
+    A, O, gaps, F = N['abacus']['days'], N['nextorder']['days'], dict(D['missing']), {'abacus': {}, 'export': {}}
+    d = plus(D['through'], 1)
+    while d < perth(): gaps[d] = SRC; d = plus(d, 1)
+    for d, want in gaps.items():
+        if d >= perth(): continue
+        if 'Dine in' in want and A.get(d, {}).get('s'): F['abacus'][d] = A[d]
+        ch = O.get(d, {}).get('ch')
+        if not ch: continue
+        need(set(ch) <= {'Uber Eats', 'DoorDash', *WEB}, f'Export {d}: unknown channel in {list(ch)}')
+        x = {k: ({a: v for a, v in ch.items() if a in WEB} if k == 'Website orders' else {k: ch.get(k, [0, 0])}) for k in want if k != 'Dine in'}
+        if x: F['export'][d] = x
+    log = add(D, F)
+    for d, v in O.items():
+        n = D['nextorder']['days'].get(d)
+        if n and d < perth() and v['cat'] and not n['cat']: n['cat'] = v['cat']; log.append(f'Menu categories {d}')
+    for w, v in N['abacus']['weeks'].items():                 # best sellers, once the week is over
+        if w not in D['abacus']['weeks'] and plus(w, 6) < min(perth(), plus(N['through'], 1)): D['abacus']['weeks'][w] = v; log.append(f'Best sellers, week of {w}')
+    return log
+
+
 def status(D):
     print('In up to', D['through'], '| today in Perth', perth())
     print('Still missing:'); [print(' ', d, ', '.join(v)) for d, v in D.get('missing', {}).items()]
+    print('In from the Next Order export, to be replaced when the emails come:'); [print(' ', d, ', '.join(v)) for d, v in D.get('early', {}).items()]
     print('Payout weeks:'); [print(' ', m, {k: v['payout'] for k, v in w.items()}) for m, w in list(D['payouts']['weeks'].items())[-4:]]
     print('Costs from the last five weeks:')
     for e in sorted(D['expenses']['entries'], key=lambda e: e['date']):
@@ -164,8 +197,8 @@ def status(D):
 if __name__ == '__main__':
     page, D = load()
     if sys.argv[1:2] == ['status']: status(D); sys.exit()
-    if sys.argv[1:2] != ['add'] or len(sys.argv) < 3: sys.exit(__doc__)
-    log = add(D, json.load(open(sys.argv[2])))
+    if sys.argv[1:2] not in (['add'], ['file']) or len(sys.argv) < 3: sys.exit(__doc__)
+    log = (add if sys.argv[1] == 'add' else from_file)(D, json.load(open(sys.argv[2])))
     if bad: print('Nothing was written. Fix these first:'); [print(' -', b) for b in bad]; sys.exit(1)
     text = json.dumps(D, separators=(',', ':'))
     assert '</' not in text
