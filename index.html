@@ -180,6 +180,10 @@ button.row:active, a.row:active { background: var(--fill); }
 .split b { display: block; min-width: 3px; }
 
 .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.lows { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.lows button { min-height: 48px; border-radius: 14px; background: var(--fill); font-size: 17px; font-weight: 500; text-align: center; }
+.btns .wide { grid-column: 1 / -1; }
+.lows button[aria-pressed="true"] { background: var(--tint-fill); color: #fff; font-weight: 600; }
 .btn { min-height: 50px; border-radius: 100px; padding: 0 18px; font-weight: 600; text-align: center; background: var(--tint-soft); color: var(--tint); display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .btn.fill { background: var(--tint-fill); color: #fff; }
 .btn:active:not(:disabled) { opacity: .65; }
@@ -355,7 +359,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   .seg { max-width: 460px; width: 100%; }
   .stepper { justify-content: flex-start; } .stepper .pick { flex: none; min-width: 210px; }
   button.row:hover, a.row:hover { background: var(--fill); }
-  .btns { max-width: 420px; }
+  .btns { max-width: 420px; } .lows { max-width: 560px; }
   .sheet { inset: 0; margin: auto; width: 520px; height: fit-content; max-height: min(780px, calc(100dvh - 60px)); border-radius: 30px; animation: pop .25s cubic-bezier(.2,.9,.3,1); }
   .sheet.tall { height: fit-content; }
   .sheet.closing { transform: none !important; opacity: 0; transition: opacity .18s; }
@@ -433,7 +437,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3.4v2.4M12 18.2v2.4M3.4 12h2.4M18.2 12h2.4M5.9 5.9l1.7 1.7M16.4 16.4l1.7 1.7M5.9 18.1l1.7-1.7M16.4 7.6l1.7-1.7"/>',
     right: '<path d="m9 5 7 7-7 7"/>', left: '<path d="m15 5-7 7 7 7"/>', updown: '<path d="m7.5 9.5 4.5-4.5 4.5 4.5M7.5 14.5 12 19l4.5-4.5"/>',
     plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', check: '<path d="m5 12.6 4.6 4.6L19 7.4"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>',
-    search: '<circle cx="10.6" cy="10.6" r="6.2"/><path d="m15.2 15.2 4.8 4.8"/>', out: '<path d="M12 15V4M7.6 8.2 12 3.8l4.4 4.4M5 14.6V18a2.4 2.4 0 0 0 2.4 2.4h9.2A2.4 2.4 0 0 0 19 18v-3.4"/>',
+    search: '<circle cx="10.6" cy="10.6" r="6.2"/><path d="m15.2 15.2 4.8 4.8"/>', out: '<path d="M12 15V4M7.6 8.2 12 3.8l4.4 4.4M5 14.6V18a2.4 2.4 0 0 0 2.4 2.4h9.2A2.4 2.4 0 0 0 19 18v-3.4"/>', put: '<path d="M12 3.8V15M7.6 10.6 12 15l4.4-4.4M5 14.6V18a2.4 2.4 0 0 0 2.4 2.4h9.2A2.4 2.4 0 0 0 19 18v-3.4"/>',
     camera: '<path d="M4.4 7.4h3l1.5-2.2h6.2l1.5 2.2h3a1.6 1.6 0 0 1 1.6 1.6v8.8a1.6 1.6 0 0 1-1.6 1.6H4.4a1.6 1.6 0 0 1-1.6-1.6V9a1.6 1.6 0 0 1 1.6-1.6z"/><circle cx="12" cy="13" r="3.4"/>'
   };
   const icon = (n, cls) => { const t = document.createElement('template'); t.innerHTML = '<svg class="i ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n] + '</svg>'; return t.content.firstChild; };
@@ -584,7 +588,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     S.add = (l, v, m) => S.do({ t: 'add', l, v, m }); S.set = (l, id, v, m) => S.do({ t: 'set', l, id, v, m }); S.del = (l, id, m) => S.do({ t: 'del', l, id, m });
     stores.push(S); return S;
   }
-  const TILL = makeStore('till-data.json', 'mgf-till', ['counts', 'outs'], false);
+  const TILL = makeStore('till-data.json', 'mgf-till', ['counts', 'outs', 'low', 'ins'], false);
   const EXPS = makeStore('expenses-live.json', 'mgf-exp-live', ['entries'], false);
   const EVTS = makeStore('events-live.json', 'mgf-events-live', ['entries', 'settings'], true);
   const MENU = makeStore('menu-todo.json', 'mgf-menu-todo', ['entries'], true);
@@ -913,9 +917,9 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
 
   // ---------- Today ----------
   const lastCount = () => TILL.get('counts').slice().sort((a, b) => ((a.date + a.time) < (b.date + b.time) ? 1 : -1))[0];
-  const tillButtons = () => h('div.btns', h('button.btn.fill', { type: 'button', onclick: () => openCash('count') }, 'Count the till'), h('button.btn', { type: 'button', onclick: () => openCash('out') }, 'Take cash out'));
+  const tillButtons = () => h('div.btns', h('button.btn.fill.wide', { type: 'button', onclick: () => openCash('count') }, 'Count the till'), h('button.btn', { type: 'button', onclick: () => openCash('in') }, 'Put cash in'), h('button.btn', { type: 'button', onclick: () => openCash('out') }, 'Take cash out'));
   const countedBy = (c) => (c ? 'Counted by ' + c.person + ', ' + relDay(c.date).replace(/^(To|Yes)/, (x) => x.toLowerCase()) + ' at ' + clock(c.time) : 'Nothing counted yet');
-  function tillSince(c) { return c ? TILL.get('outs').filter((o) => o.date + o.time > c.date + c.time) : []; }
+  function tillSince(c, l) { return c ? TILL.get(l || 'outs').filter((o) => o.date + o.time > c.date + c.time) : []; }
   function connectBanner() {
     if (GH.token && !GH.bad) return null;
     return h('div.banner', h('div', h('b', GH.bad ? 'Connect this phone again' : 'Connect this phone'), h('p', GH.bad ? 'New entries are saved here and will send once it’s connected.' : 'Enter your code once to share with the others.')), h('button.btn.fill', { type: 'button', onclick: openConnect }, 'Connect'));
@@ -929,7 +933,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     return h('div.shift', h('header', h('b', s.name), h('span', shiftTime(s.times[i] || ''))), on.length ? h('div.people', on.map(([n, r]) => h('span.person', { title: roleName(r[i]) }, dot(roleCol(r[i])), n))) : h('span.s', s.times[i] ? 'Nobody rostered' : 'Not open yet'));
   }
   function viewToday() {
-    const t = today(), c = lastCount(), since = tillSince(c), R = rosterAt(weekOf(t)), i = wdIndex(t);
+    const t = today(), c = lastCount(), since = tillSince(c), put = tillSince(c, 'ins'), R = rosterAt(weekOf(t)), i = wdIndex(t);
     const days = daysOf(latestComplete, 7), prev = daysOf(addDays(latestComplete, -7), 7), S = salesOf(days), P = salesOf(prev);
     const ev = upcoming(), undated = EVTS.get('entries').filter((e) => !e.date), todo = MENU.get('entries').filter((m) => !m.done);
     const evRows = ev.slice(0, 3).map((e) => row({ lead: calTile(e.date), t: e.title, s: e.notes || null, clip: true, v: eventWhen(e), soft: true, go: () => openEvent(e) }));
@@ -938,7 +942,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
     return [
       head('Today', fmtDay(t, { weekday: 'long', day: 'numeric', month: 'long' })), connectBanner(),
       h('div.cols',
-        h('section.sec', h('div.card', fig('In the till', c ? money2(c.amount) : '—', countedBy(c)), since.length ? h('div.cap.s', { style: 'color:var(--ink2);font-size:15px;margin-top:-8px' }, money2(sum(since, (o) => o.amount)) + ' taken out since then') : null, tillButtons())),
+        h('section.sec', h('div.card', fig('In the till', c ? money2(c.amount) : '—', countedBy(c)), since.length || put.length ? h('div.cap.s', { style: 'color:var(--ink2);font-size:15px;margin-top:-8px' }, [since.length ? money2(sum(since, (o) => o.amount)) + ' taken out' : '', put.length ? money2(sum(put, (o) => o.amount)) + ' put in' : ''].filter(Boolean).join(', ') + ' since then') : null, lowNow().length ? h('a.link', { href: '#till', style: 'align-self:start' }, 'Running low: ' + lowNow().map(coin).join(', ')) : null, tillButtons())),
         R ? sec('Working today', h('div.card', R.shifts.map((s) => shiftBlock(s, i))), { right: h('a.link', { href: '#shifts' }, 'Roster') }) : null,
         sec('Coming up', list(evRows), { right: h('a.link', { href: '#planning' }, 'Planning') }),
         sec('Sales', h('div.card', fig(weekSpan(latestComplete), money(S), versus(S, P, 'the week before')),
@@ -1267,34 +1271,49 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
 
   // ---------- Till ----------
   const NOTES = [100, 50, 20, 10, 5, 2, 1, .5, .2, .1, .05], coin = (v) => (v >= 1 ? '$' + v : Math.round(v * 100) + 'c');
+  // Notes and coins that need topping up. One entry each, so two phones tapping the same one can't double it.
+  const CHANGE = [.05, .1, .2, .5, 1, 2, 5, 10, 20, 50], lowNow = () => CHANGE.filter((v) => TILL.get('low').some((x) => x.id === 'low-' + coin(v)));
+  function lowChange() {
+    const low = lowNow();
+    return sec('Running low', h('div.card', h('div.lows', { role: 'group', 'aria-label': 'Running low' }, CHANGE.map((v) => {
+      const on = low.includes(v), id = 'low-' + coin(v);
+      return h('button', { type: 'button', 'aria-pressed': String(on), onclick: () => (on ? TILL.del('low', id, 'Topped up: ' + coin(v)) : TILL.add('low', { id, date: today() }, 'Running low: ' + coin(v))).then((ok) => { if (!ok) toast('No connection. It’ll send by itself later.'); }) }, coin(v));
+    }))), { foot: low.length ? 'Tap it again once it’s topped up.' : 'Tap any that are running low, so everyone can see.' });
+  }
+
   function openCash(kind) {
-    const isCount = kind === 'count', amt = bigAmount(''), day = when('Date', 'date', today()), time = when('Time', 'time', nowHHMM()), note = input({ placeholder: isCount ? 'Optional' : 'Bank drop, change…', maxLength: 140 }); let d, mode = 'type'; const who = whoPicker(PEOPLE, () => d.touch());
-    const n = {}, tot = () => Math.round(sum(NOTES, (v) => v * 100 * (n[v] || 0))) / 100, by = h('div.list', NOTES.map((v) => {
+    const isCount = kind === 'count', isIn = kind === 'in', amt = bigAmount(''), day = when('Date', 'date', today()), time = when('Time', 'time', nowHHMM()), note = input({ placeholder: isCount ? 'Optional' : isIn ? 'Change from the bank…' : 'Bank drop, change…', maxLength: 140 }); let d, mode = isIn ? 'count' : 'type'; const who = whoPicker(PEOPLE, () => d.touch());
+    const n = {}, tot = () => Math.round(sum(NOTES, (v) => v * 100 * (n[v] || 0))) / 100, by = h('div.list', (isIn ? NOTES.slice().reverse() : NOTES).map((v) => {
       const i = input({ inputMode: 'numeric', placeholder: '0', maxLength: 4, 'aria-label': 'Number of ' + coin(v) }), s = h('span', ''), up = (x) => { n[v] = Math.max(0, Math.min(9999, x)); s.textContent = n[v] ? money2(n[v] * v) : ''; amt.set(tot()); };
       i.addEventListener('input', () => { i.value = i.value.replace(/\D/g, ''); up(Number(i.value) || 0); });
       const st = (k) => () => { up((n[v] || 0) + k); i.value = n[v] || ''; d.touch(); };
       return h('div.row.denom', h('b', coin(v)), h('button.step', { type: 'button', 'aria-label': 'One less ' + coin(v), onclick: st(-1) }, icon('minus')), i, h('button.step', { type: 'button', 'aria-label': 'One more ' + coin(v), onclick: st(1) }, icon('plus')), s);
-    })); by.hidden = true;
-    const how = isCount ? seg([['type', 'Type the total'], ['count', 'Count notes and coins']], mode, (v) => { mode = v; by.hidden = v !== 'count'; amt.input.readOnly = v === 'count'; if (v === 'count') { amt.input.blur(); amt.set(tot()); } else amt.input.focus(); }, 'How to count') : null;
-    d = sheet({ title: isCount ? 'Count the till' : 'Take cash out', tall: true, focus: amt.input, body: [amt.el, how, by, sec('Signed by', who.el), list(day.el, time.el, field('Note', note))], save: { text: 'Save', go: () => {
-      const a = amt.value; if (a == null || (!a && !isCount) || (mode === 'count' && !a)) return 'Enter an amount.'; if (!who.value) return 'Tap who’s signing.';
+    })); by.hidden = !isIn; amt.input.readOnly = isIn;
+    const how = isCount || isIn ? seg(isIn ? [['count', 'Notes and coins'], ['type', 'Just the total']] : [['type', 'Type the total'], ['count', 'Count notes and coins']], mode, (v) => { mode = v; by.hidden = v !== 'count'; amt.input.readOnly = v === 'count'; if (v === 'count') { amt.input.blur(); amt.set(tot()); } else amt.input.focus(); }, isIn ? 'How to enter it' : 'How to count') : null;
+    d = sheet({ title: isCount ? 'Count the till' : isIn ? 'Put cash in' : 'Take cash out', tall: true, focus: isIn ? null : amt.input, body: [amt.el, how, by, sec('Signed by', who.el), list(day.el, time.el, field('Note', note))], save: { text: 'Save', go: () => {
+      const a = amt.value; if (a == null || (!a && !isCount) || (mode === 'count' && !a)) return isIn && mode === 'count' ? 'Add the notes and coins you’re putting in.' : 'Enter an amount.'; if (!who.value) return 'Tap who’s signing.';
       const e = { id: newId(), date: day.value || today(), time: time.value || nowHHMM(), person: who.value, amount: a, note: note.value.trim() };
-      saved(TILL.add(isCount ? 'counts' : 'outs', e, (isCount ? 'Till count' : 'Till cash out') + ': ' + money2(a) + ' by ' + e.person), money2(a) + ' signed by ' + e.person);
+      if (isIn && mode === 'count') {
+        e.coins = {}; NOTES.slice().reverse().forEach((v) => { if (n[v]) e.coins[coin(v)] = n[v]; });
+        lowNow().map(coin).filter((k) => e.coins[k]).forEach((k) => TILL.del('low', 'low-' + k, 'Topped up: ' + k));   // putting some in tops it up
+      }
+      saved(TILL.add(LISTS[kind], e, (isCount ? 'Till count' : isIn ? 'Till cash in' : 'Till cash out') + ': ' + money2(a) + ' by ' + e.person), money2(a) + ' signed by ' + e.person);
     } } });
   }
+  const LISTS = { count: 'counts', out: 'outs', in: 'ins' }, coinText = (e) => Object.entries(e.coins || {}).map(([k, q]) => q + ' x ' + k).join(', ');
   function openCashEntry(kind, e) {
     let d; const w = TILL.waiting(e.id);
-    d = sheet({ title: kind === 'count' ? 'Till count' : 'Cash out', body: [h('div.card', fig(kind === 'count' ? 'Counted' : 'Taken out', money2(e.amount), 'Signed by ' + e.person)), list(row({ t: 'Date', v: fmtDay(e.date, Object.assign({ weekday: 'short' }, DMY)) }), row({ t: 'Time', v: clock(e.time) }), e.note ? row({ t: 'Note', v: e.note, cls: 'wrapv' }) : null, w ? row({ t: 'Status', v: GH.token ? 'Waiting to send' : 'On this phone only' }) : null),
-      list(row({ t: 'Delete', plain: true, cls: 'action center del', go: async () => { if (await ask('Delete this entry?', money2(e.amount) + ', signed by ' + e.person + '. This removes it for everyone.', 'Delete')) { d.shut(); saved(TILL.del(kind === 'count' ? 'counts' : 'outs', e.id, 'Remove till entry'), 'Deleted'); } } }))] });
+    d = sheet({ title: { count: 'Till count', out: 'Cash out', in: 'Cash in' }[kind], body: [h('div.card', fig({ count: 'Counted', out: 'Taken out', in: 'Put in' }[kind], money2(e.amount), 'Signed by ' + e.person)), list(row({ t: 'Date', v: fmtDay(e.date, Object.assign({ weekday: 'short' }, DMY)) }), row({ t: 'Time', v: clock(e.time) }), e.coins ? row({ t: 'Notes and coins', v: coinText(e), cls: 'wrapv' }) : null, e.note ? row({ t: 'Note', v: e.note, cls: 'wrapv' }) : null, w ? row({ t: 'Status', v: GH.token ? 'Waiting to send' : 'On this phone only' }) : null),
+      list(row({ t: 'Delete', plain: true, cls: 'action center del', go: async () => { if (await ask('Delete this entry?', money2(e.amount) + ', signed by ' + e.person + '. This removes it for everyone.', 'Delete')) { d.shut(); saved(TILL.del(LISTS[kind], e.id, 'Remove till entry'), 'Deleted'); } } }))] });
   }
   function viewTill() {
-    const c = lastCount(), t = today(), wk = weekOf(t), outs = TILL.get('outs'), since = tillSince(c), day = outs.filter((o) => o.date === t), week = outs.filter((o) => o.date >= wk);
-    const all = TILL.get('counts').map((e) => ['count', e]).concat(outs.map((e) => ['out', e])).sort((a, b) => ((a[1].date + a[1].time) < (b[1].date + b[1].time) ? 1 : -1));
+    const c = lastCount(), t = today(), wk = weekOf(t), outs = TILL.get('outs'), put = tillSince(c, 'ins'), since = tillSince(c), day = outs.filter((o) => o.date === t), week = outs.filter((o) => o.date >= wk);
+    const all = TILL.get('counts').map((e) => ['count', e]).concat(outs.map((e) => ['out', e]), TILL.get('ins').map((e) => ['in', e])).sort((a, b) => ((a[1].date + a[1].time) < (b[1].date + b[1].time) ? 1 : -1));
     const lim = state.open.till ? all.length : 30, groups = new Map(); all.slice(0, lim).forEach((x) => { const g = groups.get(x[1].date) || []; g.push(x); groups.set(x[1].date, g); });
     return [head('Till'), connectBanner(),
-      h('div.card', fig('In the till', c ? money2(c.amount) : '—', countedBy(c)), tillButtons(), stats(stat('Since count', money2(sum(since, (o) => o.amount)), 'taken out'), stat('Today', money2(sum(day, (o) => o.amount)), 'taken out'), stat('This week', money2(sum(week, (o) => o.amount)), 'taken out'))),
-      all.length ? null : empty('Nothing here yet', 'Counts and cash taken out show up here.'),
-      ...[...groups].map(([d, l]) => sec(relDay(d), list(l.map(([k, e]) => row({ lead: h('span.cal', { style: 'height:46px' }, icon(k === 'count' ? 'till' : 'out')), t: k === 'count' ? 'Till counted' : 'Cash taken out', s: [e.person, clock(e.time), e.note].filter(Boolean).join(' · '), v: (k === 'out' ? '−' : '') + money2(e.amount), strong: true, vs: TILL.waiting(e.id) ? (GH.token ? 'Not sent yet' : 'This phone only') : null, go: () => openCashEntry(k, e) }))))),
+      h('div.card', fig('In the till', c ? money2(c.amount) : '—', countedBy(c)), put.length ? h('div.cap.s', { style: 'color:var(--ink2);font-size:15px;margin-top:-8px' }, money2(sum(put, (o) => o.amount)) + ' put in since then') : null, tillButtons(), stats(stat('Since count', money2(sum(since, (o) => o.amount)), 'taken out'), stat('Today', money2(sum(day, (o) => o.amount)), 'taken out'), stat('This week', money2(sum(week, (o) => o.amount)), 'taken out'))), lowChange(),
+      all.length ? null : empty('Nothing here yet', 'Counts and cash put in or taken out show up here.'),
+      ...[...groups].map(([d, l]) => sec(relDay(d), list(l.map(([k, e]) => row({ lead: h('span.cal', { style: 'height:46px' }, icon({ count: 'till', out: 'out', in: 'put' }[k])), t: { count: 'Till counted', out: 'Cash taken out', in: 'Cash put in' }[k], s: [e.person, clock(e.time), coinText(e), e.note].filter(Boolean).join(' · '), v: ({ out: '−', in: '+' }[k] || '') + money2(e.amount), strong: true, vs: TILL.waiting(e.id) ? (GH.token ? 'Not sent yet' : 'This phone only') : null, go: () => openCashEntry(k, e) }))))),
       all.length > lim ? list(action('Show all ' + count(all.length), () => { state.open.till = true; render(); })) : null];
   }
 
