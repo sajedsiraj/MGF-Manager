@@ -10,7 +10,7 @@ const toDate = (s) => new Date(s + 'T00:00:00Z');
 const iso = (d) => d.toISOString().slice(0, 10);
 const addDays = (s, n) => iso(new Date(toDate(s).getTime() + n * 864e5));
 const daysBetween = (a, b) => Math.round((toDate(b) - toDate(a)) / 864e5);
-const fmtDay = (s, o) => toDate(s).toLocaleDateString('en-AU', Object.assign({ timeZone: 'UTC' }, o || { day: 'numeric', month: 'short' })).replace(',', '');
+const fmtDay = (s, o) => Motion.date(toDate(s), Object.assign({ timeZone: 'UTC' }, o || { day: 'numeric', month: 'short' })).replace(',', '');
 const DMY = { day: 'numeric', month: 'short', year: 'numeric' }, WDM = { weekday: 'short', day: 'numeric', month: 'short' };
 const two = (n) => String(n).padStart(2, '0');
 // Shop time (Perth, UTC+8 all year), corrected to the server's clock, whatever this phone is set to.
@@ -95,7 +95,7 @@ const sheets = [];
 function closeDialog(d) {
   if (!d.open || d.classList.contains('closing')) return;
   d.classList.add('closing'); const i = sheets.indexOf(d); if (i >= 0) sheets.splice(i, 1);
-  setTimeout(() => { d.close(); d.remove(); if (d.after) d.after(); if (!sheets.length) hooks.closed(); }, slide ? 230 : 0);
+  setTimeout(() => { d.close(); d.remove(); if (d.after) d.after(); if (!sheets.length) hooks.closed(); }, slide ? Motion.slide : 0);
 }
 // { title, body, save: { text, go }, cancel, tall, onclose }. `go` returns nothing when it worked, or the words to show when it didn't.
 function sheet(o) {
@@ -115,10 +115,10 @@ function sheet(o) {
   d.addEventListener('cancel', (ev) => { ev.preventDefault(); closeDialog(d); });
   d.addEventListener('click', (ev) => { if (ev.target === d && !dirty) closeDialog(d); });
   // Pull the top of the sheet down to close it, unless something has been typed.
-  let y0 = null, dy = 0;
-  head.addEventListener('pointerdown', (ev) => { if (ev.target.closest('button') || innerWidth >= 900) return; y0 = ev.clientY; dy = 0; head.setPointerCapture(ev.pointerId); d.style.transition = 'none'; });
-  head.addEventListener('pointermove', (ev) => { if (y0 == null) return; dy = Math.max(0, ev.clientY - y0); d.style.transform = 'translateY(' + (dirty ? dy / 6 : dy) + 'px)'; });
-  const drop = () => { if (y0 == null) return; y0 = null; d.style.transition = ''; if (dy > 110 && !dirty) closeDialog(d); else { d.style.transition = 'transform .3s cubic-bezier(.2,.9,.3,1)'; d.style.transform = ''; } };
+  let y0 = null, dy = 0; const fl = Motion.flick();
+  head.addEventListener('pointerdown', (ev) => { if (ev.target.closest('button') || innerWidth >= 900) return; y0 = ev.clientY; dy = 0; fl.start(y0); head.setPointerCapture(ev.pointerId); d.style.transition = 'none'; });
+  head.addEventListener('pointermove', (ev) => { if (y0 == null) return; dy = Math.max(0, ev.clientY - y0); fl.move(ev.clientY); d.style.transform = 'translateY(' + (dirty ? dy / 6 : dy) + 'px)'; });
+  const drop = () => { if (y0 == null) return; y0 = null; d.style.transition = ''; if ((dy > 110 || (dy > 16 && fl.fast)) && !dirty) closeDialog(d); else { d.style.transition = 'transform .3s cubic-bezier(.2,.9,.3,1)'; d.style.transform = ''; } };
   head.addEventListener('pointerup', drop); head.addEventListener('pointercancel', drop);
   d.after = o.onclose; document.body.append(d); d.showModal(); sheets.push(d);
   if (!o.focus) { d.tabIndex = -1; d.focus(); } else if (o.focus.focus) o.focus.focus();

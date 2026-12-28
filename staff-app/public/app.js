@@ -4,17 +4,17 @@ const MIN = 6e4, HOUR = 36e5, view = $('#view'), WDL = ['Monday', 'Tuesday', 'We
 let S = null, step = '', code = '', needPin = null, held = false, hours = {}, draft = {}, busy = false, pressing = false, landing = false;
 // The shop trades past midnight, so a work day runs until 4am.
 const workday = () => perth(nowMs() - 4 * 36e5).slice(0, 10);
-const at = { week: null, hweek: null, team: 'now', low: false, find: '' };
+const at = { week: null, hweek: null, team: 'now', show: 'all', find: '' };
 
 // ---------- Talking to the server ----------
 async function call(name, body) {
   let r; try { r = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); } catch (e) { throw new Error('No connection. Check your internet and try again.'); }
   let j = {}; try { j = await r.json(); } catch (e) {}
-  if (r.status === 401 && name !== 'state') { S = { kind: 'none' }; render(true); }
+  if (r.status === 401 && name !== 'state') { S = { kind: 'none' }; Motion.keep(); render(true); }
   if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.'); return j;
 }
 async function refresh() {
-  const j = await call('state'), was = S && S.kind, before = S && JSON.stringify({ ...S, now: 0 }); if (j.now) server.skew = j.now - Date.now(); S = j;
+  const j = await call('state'); Motion.keep(j.now - Date.now(), j); const was = S && S.kind, before = S && JSON.stringify({ ...S, now: 0 }); if (j.now) server.skew = j.now - Date.now(); S = j;
   if (was === 'waiting' && TABS[j.kind]) return welcome(); if (was && was !== j.kind) { step = ''; return render(true); } if (before !== JSON.stringify({ ...j, now: 0 })) render();
 }
 // For sheets: gives back nothing when it worked, or the words to show when it didn't.
@@ -134,7 +134,7 @@ function teamNow() {
     sec('Working now', S.open.length ? list(S.open.map((o) => row({ dot: o.brk_at ? '--tint' : '--up', t: nameOf(o.person_id), s: o.brk_at ? 'On a break since ' + at12(o.brk_at) : null, v: dur(fl(nowMs()) - fl(o.in_at)), vs: 'since ' + at12(o.in_at) }))) : empty('', 'Nobody is clocked in.')),
     late.length ? sec('Not in yet', list(late.map((s) => row({ dot: '--down', t: nameOf(s.person_id), s: 'Shift started at ' + clock(s.start) })))) : null,
     sec('Shifts today', on.length ? list(on.map((s) => shiftRow(s, () => openShift(s)))) : list(h('div.empty', 'No shifts today.'))), taskSec,
-    sec('Stock', list(row({ t: low.length ? plural(low.length, 'item') + ' low or out' : 'Nothing marked low', s: low.length ? low.slice(0, 6).map((x) => x.name).join(', ') + (low.length > 6 ? ' and more' : '') : null, vs: last ? 'Checked ' + relDay(dayAt(last)).toLowerCase() : 'Not checked yet', go: () => { at.low = !!low.length; go('stock'); } })))];
+    sec('Stock', list(row({ t: low.length ? plural(low.length, 'item') + ' low or out' : 'Nothing marked low', s: low.length ? low.slice(0, 6).map((x) => x.name).join(', ') + (low.length > 6 ? ' and more' : '') : null, vs: last ? 'Checked ' + relDay(dayAt(last)).toLowerCase() : 'Not checked yet', go: () => { at.show = low.length ? 'low' : 'all'; go('stock'); } })))];
 }
 
 function openAsk(f) {
@@ -171,6 +171,7 @@ function openShift(s) {
 // ---------- Tasks ----------
 // Shows the tick straight away and puts it back if the server says no, so a whole list can be ticked quickly.
 async function setTick(t, on) {
+  Motion.tick(t.id);
   const was = doneTick(t); if (!on && was && !boss() && !was.mine) return toast('Someone else ticked that one off.'); const now = on ? { task_id: t.id, period: t.kind === 'weekly' ? weekOf(workday()) : workday(), at: nowMs(), mine: 1, person_id: S.me.id } : null;
   S.ticks = S.ticks.filter((x) => x !== was).concat(now || []); if (redraw) redraw(); render(true); try { await call('tick', { id: t.id, on }); } catch (e) { toast(e.message); await refresh().catch(() => { S.ticks = S.ticks.filter((x) => x !== now).concat(was || []); }); render(); }
 }
@@ -184,7 +185,8 @@ function openList(id) {
   const l0 = S.lists.find((x) => x.id === id), box = h('div.sbox'), d = sheet({ title: l0.name, tall: true, body: box, onclose: () => { redraw = null; } });
   redraw = () => {
     const l = S.lists.find((x) => x.id === id); if (!l) { redraw = null; d.shut(); return; } $('h2', d).textContent = l.name; const jobs = jobsOn(l), parts = [...new Set(jobs.map((t) => t.part))], left = leftOn(l), sb = $('.sbody', d), y = sb.scrollTop;
-    box.replaceChildren(...[l.tip ? h('p.note.tipline', l.tip) : null, ...parts.map((p) => sec(p, list(jobs.filter((t) => t.part === p).map(taskRow)))), jobs.length ? null : empty('', 'No jobs on this one yet.'), jobs.length && l.at !== 'need' ? h('p.note', { style: 'text-align:center' }, left ? plural(left, 'job') + ' left.' : 'All done. Nice work.') : null,
+    const bar = h('b'), part = jobs.length ? 1 - left / jobs.length : 0; bar.style.width = part * 100 + '%'; bar.style.background = left ? 'var(--tint)' : 'var(--up)'; Motion.bar(l.id, bar, part);
+    box.replaceChildren(...[jobs.length && l.at !== 'need' ? h('div.prog', h('span.track', bar), h('span', jobs.length - left + ' of ' + jobs.length)) : null, l.tip ? h('p.note.tipline', l.tip) : null, ...parts.map((p) => sec(p, list(jobs.filter((t) => t.part === p).map(taskRow)))), jobs.length ? null : empty('', 'No jobs on this one yet.'), jobs.length && l.at !== 'need' ? h('p.note', { style: 'text-align:center' }, left ? plural(left, 'job') + ' left.' : 'All done. Nice work.') : null,
       boss() ? list(action('Add a job', () => openTask({ kind: 'daily', list_id: l.id, part: parts[parts.length - 1] || '' }), 'plus'), row({ t: 'Change this checklist', cls: 'action', plain: true, go: () => editList(l) })) : null].filter(Boolean)); sb.scrollTop = y;
   }; redraw();
 }
@@ -195,7 +197,7 @@ function editList(l) {
 }
 function taskRow(t) {
   const done = doneTick(t), others = boss() && t.person_id && t.person_id !== S.me.id ? nameOf(t.person_id) : '', late = t.kind === 'weekly' && !done && t.weekday < wdIndex(workday());
-  const tick = h('button.tick', { type: 'button', role: 'checkbox', 'aria-checked': String(!!done), 'aria-label': t.title, onclick: () => setTick(t, !doneTick(t)) }, h('i', icon('check')));
+  const tick = h('button.tick', { type: 'button', role: 'checkbox', 'aria-checked': String(!!done), 'aria-label': t.title, onclick: () => setTick(t, !doneTick(t)) }, h('i', icon('check'))); Motion.pop(t.id, tick.firstChild);
   const info = [done ? (boss() ? 'Done by ' + (done.person_id === S.me.id ? 'you' : nameOf(done.person_id)) : done.mine ? 'Done by you' : 'Done') + (dayAt(done.at) === today() || dayAt(done.at) === workday() ? ' at ' + at12(done.at) : ' on ' + fmtDay(dayAt(done.at), { weekday: 'long' })) : late ? 'Was due ' + WDL[t.weekday] : '', others].filter(Boolean).join(', ');
   const e = h('div.row', tick, h(boss() || t.notes ? 'button.mid' : 'span.mid', { type: boss() || t.notes ? 'button' : null, onclick: boss() ? () => openTask(t) : t.notes ? () => sheet({ title: t.title, body: h('p.note.pre', t.notes) }) : null }, h('span.t', { cls: done ? 'donetext' : '' }, t.title), info ? h('span.s', info) : null, t.notes && !done ? h('span.s.clip', t.notes) : null)); e.style.setProperty('--ins', '52px'); return e;
 }
@@ -216,15 +218,19 @@ function openTask(t) {
 }
 
 // ---------- Stock ----------
+// Groups come from groups.js. Any other group a manager makes goes at the end.
+const AREAS = window.AREAS;
+const GROUPS = AREAS.flatMap((a) => a[2]), groupAt = (c) => { const i = GROUPS.indexOf(c); return i < 0 ? 99 : i; };
 const LV = [['ok', 'Good'], ['low', 'Low'], ['out', 'Out']];
 function viewStock() {
   const n = Object.keys(draft).length, bar = h('div.savebar', { hidden: !n }), show = () => { const k = Object.keys(draft).length; bar.hidden = !k; bar.replaceChildren(h('button.btn.fill', { type: 'button', onclick: async (ev) => { ev.target.disabled = true; const items = Object.entries(draft).map(([id, state]) => ({ id, state })); if (await quick('stockCheck', { items }, 'Stock check saved')) { draft = {}; render(true); } else ev.target.disabled = false; } }, 'Save ' + plural(k, 'item'))); }; show();
   const levels = (x) => { const box = h('div.levels', { role: 'group', 'aria-label': x.name }); LV.forEach(([v, t]) => box.append(h('button', { type: 'button', cls: v, 'aria-pressed': String((draft[x.id] || x.state) === v), onclick: () => { draft[x.id] = v; [...box.children].forEach((b, i) => b.setAttribute('aria-pressed', String(LV[i][0] === v))); show(); } }, t))); return box; };
-  const body = h('div.cols'), draw = () => { const q = at.find.toLowerCase(), l = S.stock.filter((x) => (!at.low || x.state === 'low' || x.state === 'out') && x.name.toLowerCase().includes(q)); body.replaceChildren(...(l.length ? [...new Set(l.map((x) => x.category))].map((c) => sec(c || 'Other', list(l.filter((x) => x.category === c).map((x) => { const mid = [h('span.t', x.name), !boss() ? null : h('span.s', x.at ? relDay(dayAt(x.at)) + ', ' + nameOf(x.person_id) : 'Not checked yet')]; return h('div.row', boss() ? h('button.mid', { type: 'button', 'aria-label': 'Change ' + x.name, onclick: () => openStock(x) }, mid) : h('span.mid', mid), levels(x)); })))) : [empty('', at.low ? 'Nothing is low or out.' : S.stock.length ? 'No items match.' : boss() ? 'Add the things you want checked.' : 'No items to check yet.')])); }; draw();
-  return [title('Stock'), seg([['all', 'Everything'], ['low', 'Low or out']], at.low ? 'low' : 'all', (v) => { at.low = v === 'low'; draw(); }, 'Show'), h('label.search', icon('search'), h('input', { type: 'search', placeholder: 'Find an item', 'aria-label': 'Find an item', value: at.find, oninput: (ev) => { at.find = ev.target.value; draw(); } })), body, boss() ? list(action('Add an item', () => openStock({}), 'plus')) : null, bar];
+  const lows = S.stock.filter((x) => x.state === 'low' || x.state === 'out').length, buy = h('div', { hidden: at.show !== 'low' }, boss() && lows ? list(row({ t: 'Put them on the shopping list', cls: 'action', plain: true, href: '/manage/#shopping' })) : null);
+  const body = h('div.cols'), draw = () => { const q = at.find.toLowerCase(), area = AREAS.find((a) => a[0] === at.show), l = S.stock.filter((x) => (at.show !== 'low' || x.state === 'low' || x.state === 'out') && (!area || area[2].includes(x.category)) && x.name.toLowerCase().includes(q)); body.replaceChildren(...(l.length ? [...new Set(l.map((x) => x.category))].sort((a, b) => groupAt(a) - groupAt(b) || (a < b ? -1 : 1)).map((c) => sec(c || 'Other', list(l.filter((x) => x.category === c).map((x) => { const mid = [h('span.t', x.name), boss() && x.at ? h('span.s', relDay(dayAt(x.at)) + ', ' + nameOf(x.person_id)) : null]; return h('div.row', boss() ? h('button.mid', { type: 'button', 'aria-label': 'Change ' + x.name, onclick: () => openStock(x) }, mid) : h('span.mid', mid), levels(x)); })))) : [empty('', at.show === 'low' ? 'Nothing is low or out.' : S.stock.length ? 'No items match.' : boss() ? 'Add the things you want checked.' : 'No items to check yet.')])); }; draw();
+  return [title('Stock'), seg([['all', 'All'], ...AREAS.map((a) => [a[0], a[1]]), ['low', 'Low']], at.show, (v) => { at.show = v; draw(); buy.hidden = v !== 'low'; scrollTo(0, 0); }, 'Show'), h('label.search', icon('search'), h('input', { type: 'search', placeholder: 'Find an item', 'aria-label': 'Find an item', value: at.find, oninput: (ev) => { at.find = ev.target.value; draw(); } })), body, buy, boss() ? list(action('Add an item', () => openStock({}), 'plus')) : null, bar];
 }
 function openStock(x) {
-  const name = input({ value: x.name || '', placeholder: 'Like Brioche buns', maxLength: 80 }), cat = input({ value: x.category || '', placeholder: 'Like Drinks', maxLength: 40 }), cats = [...new Set(S.stock.map((s) => s.category).filter(Boolean))];
+  const name = input({ value: x.name || '', placeholder: 'Like Brioche buns', maxLength: 80 }), cat = input({ value: x.category || '', placeholder: 'Like Drinks', maxLength: 40 }), cats = [...new Set(GROUPS.concat(S.stock.map((s) => s.category).filter(Boolean)))];
   const d = sheet({ title: x.id ? 'Change item' : 'New item', focus: x.id ? null : name, body: [h('div.list', field('Item', name), field('Group', cat)), cats.length ? h('div.chips', cats.map((c) => h('button', { type: 'button', onclick: () => { cat.value = c; d.touch(); } }, c))) : null, x.id ? list(row({ t: 'Remove item', cls: 'action del', plain: true, go: () => d.shut(quick('dropStock', { id: x.id }, 'Removed')) })) : null], save: { go: save('saveStock', () => ({ id: x.id, name: name.value, category: cat.value }), 'Saved') } });
 }
 
@@ -345,12 +351,12 @@ function openPad(p) {
 const TABS = { staff: [['today', 'Today', 'home', viewMine], ['stock', 'Stock', 'costs', viewStock], ['till', 'Till', 'till', viewTill]], manager: [['home', 'Home', 'home', null], ['shifts', 'Shifts', 'cal', viewShifts], ['tasks', 'Tasks', 'check', viewTasks], ['stock', 'Stock', 'costs', viewStock], ['team', 'Team', 'people', viewTeam]] };
 const route = () => { const r = location.hash.slice(1), t = TABS[S && S.kind]; return t && t.some((x) => x[0] === r && x[3]) ? r : S && S.kind === 'manager' ? 'team' : 'today'; }, go = (r) => { if (route() === r) render(true); else location.hash = r; };
 const typing = () => { const a = document.activeElement; return a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
-let shown = '';
+let shown = '', seen = '';
 function render(force) {
   if (!S) return; if (redraw && !pressing && !busy) redraw(); if (landing || busy || (!force && (pressing || sheets.length || typing()))) { held = true; return; } held = false;
   const t = TABS[S.kind], r = t ? route() : S.kind; document.body.classList.toggle('solo', !t); document.body.classList.toggle('few3', !!t && t.length < 4);
-  if (t) $('#tabs').replaceChildren(h('div.brand', h('img', { src: '/icons/icon-192.png', alt: '' }), h('span', 'My Grill Friend', h('small', 'Staff'))), h('ul', { style: '--n:' + t.length }, t.map(([id, n, ic]) => h('li', h('a.tab', { href: id === 'home' ? '/manage/' : '#' + id, 'aria-current': id === r ? 'page' : null }, icon(ic), n)))));
-  const y = shown === r ? scrollY : 0; view.replaceChildren(...(t ? t.find((x) => x[0] === r)[3]() : S.kind === 'shop' ? viewShop() : S.kind === 'waiting' ? viewWaiting() : S.kind === 'locked' ? viewLocked() : viewJoin()).flat(2).filter(Boolean)); if (!t && S.kind !== 'shop' && !window.Opening.on) view.firstChild.classList.add('moved'); shown = r; scrollTo(0, y);
+  if (t) Motion.tabs($('#tabs'), S.kind, () => [h('div.brand', h('img', { src: '/icons/icon-192.png', alt: '' }), h('span', 'My Grill Friend', h('small', 'Staff'))), h('ul', t.map(([id, n, ic]) => h('li', h('a.tab', { href: id === 'home' ? '/manage/' : '#' + id }, icon(ic), n))))], t.findIndex((x) => x[0] === r));
+  const y = shown === r ? scrollY : 0; view.replaceChildren(...(t ? t.find((x) => x[0] === r)[3]() : S.kind === 'shop' ? viewShop() : S.kind === 'waiting' ? viewWaiting() : S.kind === 'locked' ? viewLocked() : viewJoin()).flat(2).filter(Boolean)); if (!t && S.kind !== 'shop' && !window.Opening.on) view.firstChild.classList.add('moved'); if (t && seen && seen !== r && !window.Opening.on) Motion.enter(view); shown = seen = r; scrollTo(0, y);
 }
 hooks.closed = () => { if (held && !typing()) render(); };
 // Never redraw between a finger going down and its tap landing, or the tap would be lost.
@@ -360,9 +366,9 @@ const readJoin = () => { const m = /^#join=([A-Za-z0-9]{8})$/.exec(location.hash
 
 // ---------- The opening ----------
 // Staff stay here. Managers go through to their side, with the logo held still until it loads.
-const goesOn = () => S.kind === 'manager' && !/^#(shifts|tasks|stock|team)$/.test(location.hash), take = (j) => { if (j.now) server.skew = j.now - Date.now(); S = j; };
+const goesOnHash = () => !/^#(shifts|tasks|stock|team)$/.test(location.hash), goesOn = () => S.kind === 'manager' && goesOnHash(), take = (j) => { if (j.now) server.skew = j.now - Date.now(); S = j; Motion.keep(server.skew, j); };
 const home = () => $('.join > .logo') || (innerWidth < 900 ? $('.title .avatar img') : $('#tabs .brand img'));
-async function arrive() { if (goesOn()) { Opening.mem('hello', S.me.name); location.replace('/manage/'); return; } landing = false; render(true); landing = true; await Opening.land(home); landing = false; if (held) render(); }
+async function arrive() { if (goesOn()) { Opening.mem('hello', S.me.name); location.replace('/manage/'); return; } landing = false; render(true); landing = true; await Motion.frames(2); await Opening.land(home); landing = false; if (held) render(); }
 async function welcome() { sheets.slice().forEach(closeDialog); if (document.activeElement) document.activeElement.blur(); step = ''; scrollTo(0, 0); if (goesOn()) ahead(); landing = true; await Opening.play(S.me ? 'Welcome, ' + S.me.name : ''); await arrive(); }
 async function enter() { take(await call('state')); await welcome(); }
 // Fetches the managers' side while the logo plays, so it's there when it's needed.
@@ -376,6 +382,8 @@ setInterval(() => { if (!S || document.hidden) return; if (S.kind === 'staff') {
 addEventListener('pageshow', (ev) => { if (ev.persisted) location.reload(); });
 readJoin();
 async function start() {
+  // Coming across from the managers' side: show what's already here, then check it.
+  const k = Opening.on ? null : Motion.kept(); if (k && !goesOnHash()) { [server.skew, S] = k; landing = false; render(true); return refresh().catch(() => {}); }
   landing = Opening.on; try { take(await call('state')); if (goesOn()) ahead(); const hi = $('#splash .hello'); if (hi && S.me) hi.textContent = 'Hi ' + S.me.name; if (hi && S.kind === 'locked') hi.textContent = 'Hi ' + S.name; await Opening.over; await arrive(); }
   catch (e) { await Opening.over; landing = false; view.replaceChildren(h('div.join', logo(), h('h1', 'No connection'), h('p', e.message), h('button.btn.fill', { type: 'button', onclick: () => { view.replaceChildren(); start(); } }, 'Try again'))); await Opening.land(home); }
 }

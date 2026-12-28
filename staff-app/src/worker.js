@@ -344,7 +344,7 @@ export default {
     if (url.pathname.startsWith('/api/')) { try { return await api(req, env, url, ctx); } catch (e) { if (e instanceof Bad) return reply({ error: e.message }, e.status); console.error(e.stack || e); return reply({ error: 'Something went wrong. Try again.' }, 500); } }
     // The managers' side is only handed to managers. Everyone else lands on the front page.
     if (/^\/manage(\/|$)/i.test(decodeURIComponentSafe(url.pathname))) { const c = { db: env.DB, now: Date.now(), session: null, me: null }; await whoIs(c, req); if (!c.me || c.me.role !== 'manager') return new Response(null, { status: 302, headers: { ...HEADERS, Location: '/', 'Cache-Control': 'no-store' } }); if (url.pathname === '/manage') return new Response(null, { status: 302, headers: { ...HEADERS, Location: '/manage/', 'Cache-Control': 'no-store' } }); }
-    const r = await env.ASSETS.fetch(req), h = new Headers(r.headers); for (const k in HEADERS) h.set(k, HEADERS[k]); if (!/^\/icons\//.test(url.pathname)) h.set('Cache-Control', /^\/manage/.test(url.pathname) ? 'private, no-cache' : 'no-cache'); return new Response(r.body, { status: r.status, headers: h });
+    const r = await env.ASSETS.fetch(req), h = new Headers(r.headers); for (const k in HEADERS) h.set(k, HEADERS[k]); const priv = /^\/manage/.test(url.pathname), stays = /immutable/.test(h.get('Cache-Control') || ''); if (!/^\/icons\//.test(url.pathname)) h.set('Cache-Control', stays ? (priv ? 'private' : 'public') + ', max-age=31536000, immutable' : priv ? 'private, no-cache' : 'no-cache'); return new Response(r.body, { status: r.status, headers: h });
   },
   scheduled: (ev, env, ctx) => ctx.waitUntil(remind(env, Date.now()))
 };

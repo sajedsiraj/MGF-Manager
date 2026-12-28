@@ -11,7 +11,7 @@
   const iso = (d) => d.toISOString().slice(0, 10);
   const addDays = (s, n) => iso(new Date(toDate(s).getTime() + n * 864e5));
   const daysBetween = (a, b) => Math.round((toDate(b) - toDate(a)) / 864e5);
-  const fmtDay = (s, o) => toDate(s).toLocaleDateString('en-AU', Object.assign({ timeZone: 'UTC' }, o || { day: 'numeric', month: 'short' }));
+  const fmtDay = (s, o) => Motion.date(toDate(s), Object.assign({ timeZone: 'UTC' }, o || { day: 'numeric', month: 'short' }));
   const DMY = { day: 'numeric', month: 'short', year: 'numeric' }, WDM = { weekday: 'short', day: 'numeric', month: 'short' };
   const two = (n) => String(n).padStart(2, '0');
   // The date and time on this phone, not UTC: before 8am in Perth those are different days.
@@ -64,7 +64,7 @@
   const view = $('#view');
   // Everything here comes from the server, which only answers managers. Anyone else is sent back to the front page.
   const out = () => { if (!stores.some((x) => x.q.length)) wipe(); location.replace('/'); return new Promise(() => {}); };
-  const wipe = () => { try { Object.keys(localStorage).filter((k) => k.startsWith('mgf-') && k !== 'mgf-theme').forEach((k) => localStorage.removeItem(k)); } catch (e) {} try { caches.delete('mgf'); } catch (e) {} };
+  const wipe = () => { try { Object.keys(localStorage).filter((k) => k.startsWith('mgf-') && k !== 'mgf-theme').forEach((k) => localStorage.removeItem(k)); } catch (e) {} try { caches.delete('mgf'); } catch (e) {} Motion.keep(); };
   async function call(name, body) {
     const res = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), cache: 'no-store' });
     if (res.status === 401 || res.status === 403) return out(); const j = await res.json().catch(() => ({})); if (!res.ok) { const e = new Error(j.error || 'Something went wrong. Try again.'); e.status = res.status; throw e; } return j;
@@ -72,7 +72,9 @@
   let D, salesVer = 0, TEAM = null; const stores = [];
   // The last sales numbers are kept on this phone, so opening is quick and only a new version is downloaded. Signing out removes them.
   const kept = { get: async () => { try { const r = await (await caches.open('mgf')).match('/kept-sales'); return r ? await r.json() : null; } catch (e) { return null; } }, set: async (v) => { try { await (await caches.open('mgf')).put('/kept-sales', new Response(JSON.stringify(v))); } catch (e) {} } };
-  try { const k = await kept.get(), [f, t] = await Promise.all([call('fileGet', { path: 'sales', have: k ? k.ver : undefined }), call('state').catch(() => null)]); if (f.same && k) D = k.data; else { D = f.data; kept.set({ ver: f.ver, data: f.data }); } salesVer = f.ver; TEAM = t; } catch (e) {}
+  // Coming across from the front page, what's already on the phone is shown at once and checked just after.
+  let quick = false; const seen = Motion.kept();
+  try { const k = await kept.get(); if (k && seen) { D = k.data; salesVer = k.ver; TEAM = seen[1]; quick = true; } else { const [f, t] = await Promise.all([call('fileGet', { path: 'sales', have: k ? k.ver : undefined }), call('state').catch(() => null)]); if (f.same && k) D = k.data; else { D = f.data; kept.set({ ver: f.ver, data: f.data }); } salesVer = f.ver; TEAM = t; if (t) Motion.keep(t.now - Date.now(), t); } } catch (e) {}
   if (!D || !D.abacus) { view.replaceChildren(h('div.empty', h('b', 'Couldn’t load the numbers'), 'Check your connection and try again.'), h('button.btn', { type: 'button', onclick: () => location.reload() }, 'Try again')); return; }
   const AB = D.abacus.days, NO = D.nextorder.days, ABW = D.abacus.weeks, through = D.through, firstDay = D.firstMonday;
   const loadedDay = today(), thisMonday = weekOf(loadedDay);
@@ -92,11 +94,11 @@
   const weekSpan = (m, year) => { const e = addDays(m, 6), same = m.slice(0, 7) === e.slice(0, 7); return fmtDay(m, same ? { day: 'numeric' } : undefined) + ' – ' + fmtDay(e, year ? DMY : undefined); };
   const weekNick = (m) => (m === thisMonday ? 'This week' : m === addDays(thisMonday, -7) ? 'Last week' : m === latestComplete ? 'Latest full week' : m > through ? 'No sales yet' : daysBetween(m, thisMonday) / 7 + ' weeks ago');
 
-  const state = { week: latestComplete, coWeek: latestComplete, roWeek: thisMonday, roDay: loadedDay, period: '4', cmp: '', range: '56', style: 'bars', from: '', to: '', itemsSort: 'total', q: '', breakdown: 'cat', open: {} };
-  try { const s = JSON.parse(ls.get('mgf-sales') || '{}'); ['period', 'range', 'style', 'itemsSort'].forEach((k) => { if (s[k]) state[k] = s[k]; }); } catch (e) {}
+  const state = { week: latestComplete, coWeek: latestComplete, roWeek: thisMonday, roDay: loadedDay, period: '4', cmp: '', range: '56', style: 'bars', from: '', to: '', itemsBy: 'group', q: '', breakdown: 'cat', open: {} };
+  try { const s = JSON.parse(ls.get('mgf-sales') || '{}'); ['period', 'range', 'style', 'itemsBy'].forEach((k) => { if (s[k]) state[k] = s[k]; }); } catch (e) {}
   if (!['1', '4', '13', 'all'].includes(state.period)) state.period = '4';
   if (!['7', '28', '56', '91', '182', 'all'].includes(state.range)) state.range = '56';
-  const save = () => ls.set('mgf-sales', JSON.stringify({ period: state.period, range: state.range, style: state.style, itemsSort: state.itemsSort }));
+  const save = () => ls.set('mgf-sales', JSON.stringify({ period: state.period, range: state.range, style: state.style, itemsBy: state.itemsBy }));
 
   const daysOf = (mon, n) => Array.from({ length: n }, (_, i) => addDays(mon, i));
   const ab = (d) => AB[d] || { s: 0, t: 0, d: 0, h: [], pay: {} };
@@ -393,7 +395,7 @@
   function closeDialog(d) {
     if (!d.open || d.classList.contains('closing')) return;
     d.classList.add('closing'); const i = sheets.indexOf(d); if (i >= 0) sheets.splice(i, 1);
-    setTimeout(() => { d.close(); d.remove(); if (d.after) d.after(); if (!sheets.length) flushRender(); }, slide ? 230 : 0);
+    setTimeout(() => { d.close(); d.remove(); if (d.after) d.after(); if (!sheets.length) flushRender(); }, slide ? Motion.slide : 0);
   }
   // { title, body, save: { text, go }, cancel, tall, onclose }. `go` returns nothing when it worked, or the words to show when it didn't.
   function sheet(o) {
@@ -413,10 +415,10 @@
     d.addEventListener('cancel', (ev) => { ev.preventDefault(); closeDialog(d); });
     d.addEventListener('click', (ev) => { if (ev.target === d && !dirty) closeDialog(d); });
     // Pull the top of the sheet down to close it, unless something has been typed.
-    let y0 = null, dy = 0;
-    head.addEventListener('pointerdown', (ev) => { if (ev.target.closest('button') || innerWidth >= 900) return; y0 = ev.clientY; dy = 0; head.setPointerCapture(ev.pointerId); d.style.transition = 'none'; });
-    head.addEventListener('pointermove', (ev) => { if (y0 == null) return; dy = Math.max(0, ev.clientY - y0); d.style.transform = 'translateY(' + (dirty ? dy / 6 : dy) + 'px)'; });
-    const drop = () => { if (y0 == null) return; y0 = null; d.style.transition = ''; if (dy > 110 && !dirty) closeDialog(d); else { d.style.transition = 'transform .3s cubic-bezier(.2,.9,.3,1)'; d.style.transform = ''; } };
+    let y0 = null, dy = 0; const fl = Motion.flick();
+    head.addEventListener('pointerdown', (ev) => { if (ev.target.closest('button') || innerWidth >= 900) return; y0 = ev.clientY; dy = 0; fl.start(y0); head.setPointerCapture(ev.pointerId); d.style.transition = 'none'; });
+    head.addEventListener('pointermove', (ev) => { if (y0 == null) return; dy = Math.max(0, ev.clientY - y0); fl.move(ev.clientY); d.style.transform = 'translateY(' + (dirty ? dy / 6 : dy) + 'px)'; });
+    const drop = () => { if (y0 == null) return; y0 = null; d.style.transition = ''; if ((dy > 110 || (dy > 16 && fl.fast)) && !dirty) closeDialog(d); else { d.style.transition = 'transform .3s cubic-bezier(.2,.9,.3,1)'; d.style.transform = ''; } };
     head.addEventListener('pointerup', drop); head.addEventListener('pointercancel', drop);
     d.after = o.onclose; document.body.append(d); d.showModal(); sheets.push(d);
     if (!o.focus) { d.tabIndex = -1; d.focus(); } else if (o.focus.focus) o.focus.focus();
@@ -529,7 +531,7 @@
       row({ lead: t('check'), t: 'Tasks', href: '/#tasks' }),
       row({ lead: t('costs'), t: 'Stock', s: low.length ? low.map((x) => x.name).join(', ') : null, clip: true, v: low.length ? count(low.length) + ' low' : null, soft: true, href: '/#stock' })));
   }
-  const loadTeam = () => call('state').then((j) => { const was = JSON.stringify([TEAM && TEAM.fixes, TEAM && TEAM.away, TEAM && TEAM.requests, TEAM && TEAM.open, TEAM && TEAM.stock, TEAM && TEAM.shifts, TEAM && TEAM.fix]); TEAM = j; if (route === 'today' && was !== JSON.stringify([j.fixes, j.away, j.requests, j.open, j.stock, j.shifts, j.fix])) changed(); }).catch(() => {});
+  const loadTeam = () => call('state').then((j) => { const was = JSON.stringify([TEAM && TEAM.fixes, TEAM && TEAM.away, TEAM && TEAM.requests, TEAM && TEAM.open, TEAM && TEAM.stock, TEAM && TEAM.shifts, TEAM && TEAM.fix]); TEAM = j; Motion.keep(j.now - Date.now(), j); if (route === 'today' && was !== JSON.stringify([j.fixes, j.away, j.requests, j.open, j.stock, j.shifts, j.fix])) changed(); }).catch(() => {});
 
   function viewToday() {
     const t = today(), c = lastCount(), since = tillSince(c), put = tillSince(c, 'ins'), R = rosterAt(weekOf(t)), i = wdIndex(t);
@@ -802,7 +804,9 @@
       box.replaceChildren(...few.map((i) => { const id = buyId(i.name), is = on.has(id); return h('button', { type: 'button', 'aria-pressed': String(is), onclick: () => (is ? BUYS.del('entries', id, 'Off the list: ' + i.name) : toBuy({ id, text: i.name })).then(offline) }, i.name); }), few.length < l.length ? h('button.link', { type: 'button', style: 'background:none', onclick: () => { state.open.buy = true; draw(); } }, 'Show all ' + l.length) : '', l.length ? '' : h('span', { style: 'color:var(--ink2)' }, 'Nothing called “' + buyQ.trim() + '”.'));
     };
     q.addEventListener('input', () => { buyQ = q.value; draw(); }); draw();
-    return [head('Costs'), subSeg('shopping', 'Costs'), null,
+    const low = TEAM ? TEAM.stock.filter((x) => x.state === 'low' || x.state === 'out').sort((a, b) => (a.state < b.state ? 1 : a.state > b.state ? -1 : a.name.localeCompare(b.name))) : [], off = low.filter((x) => !on.has(buyId(x.name)));
+    return [head('Costs'), subSeg('shopping', 'Costs'),
+      low.length ? sec('Low in the stock check', h('div.chips', low.map((x) => { const id = buyId(x.name), is = on.has(id); return h('button', { type: 'button', 'aria-pressed': String(is), onclick: () => (is ? BUYS.del('entries', id, 'Off the list: ' + x.name) : toBuy({ id, text: x.name })).then(offline) }, x.name + (x.state === 'out' ? ', out' : '')); })), { right: off.length > 1 ? h('button.link', { type: 'button', onclick: () => { let p; off.forEach((x) => { p = toBuy({ id: buyId(x.name), text: x.name }); }); saved(p, plural(off.length, 'item') + ' added'); } }, 'Add all ' + off.length) : null }) : null,
       sec('To buy', list(todo.map((x) => tickRow(BUYS, x, sub(x), openBuy)), action('Add something else', () => openBuy(), 'plus')), { foot: todo.length ? 'Tick things off as you get them.' : 'Nothing on the list. Tap what’s running low below.' }),
       sec('Running low?', h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr);gap:14px' }, h('label.search', icon('search'), q), box)),
       got.length ? sec('Got it', longList('got', got.map((x) => tickRow(BUYS, x, null, openBuy)), 5), { right: h('button.link', { type: 'button', onclick: async () => { if (await ask('Clear what you’ve got?', plural(got.length, 'item') + ' will be removed for everyone.', 'Clear')) { let p; got.forEach((x) => { p = BUYS.del('entries', x.id, 'Clear bought items'); }); saved(p, 'Cleared'); } } }, 'Clear') }) : null];
@@ -810,7 +814,7 @@
 
   // ---------- Items ----------
   function parseQty(q) { const m = String(q || '').trim().match(/^(\d+(?:\.\d+)?)\s*(.*)$/); if (!m || !Number(m[1])) return null; return { n: Number(m[1]), unit: m[2].trim().replace(/^x\s*/i, '') || 'each' }; }
-  const SORTS = { total: ['Most spent', (a, b) => b.total - a.total], recent: ['Recently bought', (a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0)], oldest: ['Longest ago', (a, b) => (a.last < b.last ? -1 : a.last > b.last ? 1 : 0)], category: ['Category', (a, b) => a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name)], cost: ['Cost each time', (a, b) => b.avg - a.avg], az: ['Name', (a, b) => a.name.localeCompare(b.name)] };
+  const SORTS = { total: ['Most spent', (a, b) => b.total - a.total], recent: ['Recently bought', (a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0)], oldest: ['Longest ago', (a, b) => (a.last < b.last ? -1 : a.last > b.last ? 1 : 0)], group: ['Group', (a, b) => a.name.localeCompare(b.name)], cost: ['Cost each time', (a, b) => b.avg - a.avg], az: ['Name', (a, b) => a.name.localeCompare(b.name)] };
   function itemGroups() {
     const g = new Map(); allEx().forEach((e) => { if (!e.item) return; const x = g.get(e.item) || { name: e.item, cat: catOf(e), entries: [] }; x.entries.push(e); g.set(e.item, x); });
     return [...g.values()].map((x) => {
@@ -819,20 +823,25 @@
       return { name: x.name, cat: x.cat, entries: es, n, total, avg, every, perWeek: every ? avg / (every / 7) : null, unit: u.length ? sum(u, (k) => k.v) / u.length : null, unitName: u.length ? u[u.length - 1].unit : null, last, lastQty: es[n - 1].qty || '' };
     });
   }
+  // An item sits in the same group as on the Stock tab. Bought things that aren't stock go by what kind of cost they are.
+  const SHELVES = AREAS.flatMap((a) => a[2]), KINDS = { 'Meat & Poultry': 'Meat & chicken', Dairy: 'Cheese & dairy', Produce: 'Vegetables & toppings', 'Pantry & Dry Goods': 'Dry goods', 'Frozen & Bakery': 'Bread & pizza bases', Packaging: 'Takeaway boxes & bags', 'Snacks & Confectionery': 'Desserts', Utilities: 'Bills' };
+  const groupOf = (i) => { const x = TEAM && TEAM.stock.find((x) => x.name.toLowerCase() === i.name.toLowerCase()); return (x && x.category) || KINDS[i.cat] || catLabel(i.cat); }, groupAt = (g) => { const n = SHELVES.indexOf(g); return n < 0 ? 99 : n; };
   const often = (i) => (i.every ? 'about every ' + (Math.round(i.every) <= 1 ? 'day' : Math.round(i.every) + ' days') : 'bought once');
   function viewItems() {
     const all = itemGroups(), out = [head('Costs'), subSeg('items', 'Costs')];
     if (!all.length) return out.concat(list(h('div.empty', h('b', 'No items yet'), 'Add what you buy to see how often and how much.'), action('Add an item', () => openItem(), 'plus')));
     const box = h('div'), q = h('input', { type: 'search', placeholder: 'Search items', value: state.q, 'aria-label': 'Search items', enterKeyHint: 'search', autocomplete: 'off' });
     const draw = () => {
-      const s = state.q.trim().toLowerCase(), l = all.filter((i) => !s || (i.name + ' ' + catLabel(i.cat) + ' ' + i.entries.map((e) => e.supplier || '').join(' ')).toLowerCase().includes(s)).sort(SORTS[state.itemsSort][1]);
-      box.replaceChildren(l.length ? longList('items' + s, l.map((i) => row({ dot: catColor(i.cat), t: i.name, s: catLabel(i.cat) + ' · ' + (i.every ? 'every ' + (Math.round(i.every) <= 1 ? 'day' : Math.round(i.every) + ' days') : 'once'), v: money2(state.itemsSort === 'total' ? i.total : i.avg), vs: state.itemsSort === 'total' ? i.n + (i.n === 1 ? ' time' : ' times') : fmtDay(i.last), go: () => openItemDetail(i.name) })), 25) : empty('No matches', 'Nothing called “' + state.q.trim() + '”.'));
+      const s = state.q.trim().toLowerCase(), l = all.filter((i) => !s || (i.name + ' ' + catLabel(i.cat) + ' ' + i.entries.map((e) => e.supplier || '').join(' ')).toLowerCase().includes(s)).sort(SORTS[state.itemsBy][1]);
+      const one = (i) => row({ dot: catColor(i.cat), t: i.name, s: (state.itemsBy === 'group' ? '' : catLabel(i.cat) + ' · ') + (i.every ? 'every ' + (Math.round(i.every) <= 1 ? 'day' : Math.round(i.every) + ' days') : 'once').replace(/^[eo]/, (x) => (state.itemsBy === 'group' ? x.toUpperCase() : x)), v: money2(['total', 'group'].includes(state.itemsBy) ? i.total : i.avg), vs: ['total', 'group'].includes(state.itemsBy) ? i.n + (i.n === 1 ? ' time' : ' times') : fmtDay(i.last), go: () => openItemDetail(i.name) });
+      const gs = new Map(); if (state.itemsBy === 'group') l.forEach((i) => { const g = groupOf(i); gs.set(g, (gs.get(g) || []).concat(i)); });
+      box.replaceChildren(l.length && gs.size ? h('div.cols', [...gs].sort(([a], [b]) => groupAt(a) - groupAt(b) || a.localeCompare(b)).map(([g, x]) => sec(g, list(x.map(one)), { right: h('span.s', money(sum(x, (i) => i.total))) }))) : l.length ? longList('items' + s, l.map(one), 25) : empty('No matches', 'Nothing called “' + state.q.trim() + '”.'));
     };
     q.addEventListener('input', () => { state.q = q.value; draw(); }); draw();
-    if (!SORTS[state.itemsSort]) state.itemsSort = 'total';
+    if (!SORTS[state.itemsBy]) state.itemsBy = 'group';
     out.push(h('div.card', stats(stat('Items', count(all.length)), stat('Spent so far', money(sum(all, (i) => i.total))), stat('Per week', money(sum(all.filter((i) => i.perWeek && i.n > 2), (i) => i.perWeek)), 'regular buys'))),
       list(action('Add an item', () => openItem(), 'plus')), h('label.search', icon('search'), q),
-      sec('Everything you buy', box, { right: pick(Object.entries(SORTS).map(([k, v]) => [k, v[0]]), state.itemsSort, (v) => { state.itemsSort = v; save(); render(); }, 'Sort by', null, 'tinted'), foot: 'How often and how much are averages. They get closer to the truth the more you add.' }));
+      sec('Everything you buy', box, { right: pick(Object.entries(SORTS).map(([k, v]) => [k, v[0]]), state.itemsBy, (v) => { state.itemsBy = v; save(); render(); }, 'Sort by', null, 'tinted'), foot: 'How often and how much are averages. They get closer to the truth the more you add.' }));
     out[2].firstChild.style.cssText += ';border-top:0;padding-top:0';
     return out;
   }
@@ -949,7 +958,7 @@
 
   // ---------- Planning: events on top, then menu updates and video ideas ----------
   const eventOf = (i) => EVTS.get('entries').find((e) => e.id === i.event), ideasFor = (e) => IDEAS.get('entries').filter((i) => i.event === e.id);
-  const tickRow = (S, m, sub, open) => h('div.row', { style: '--ins:52px' }, h('button.tick', { type: 'button', role: 'checkbox', 'aria-checked': String(!!m.done), 'aria-label': m.text, onclick: (ev) => { const v = !m.done; ev.currentTarget.setAttribute('aria-checked', String(v)); setTimeout(() => S.set('entries', m.id, { done: v }, (v ? 'Done: ' : 'Reopen: ') + m.text).then((ok) => { if (!ok) toast('No connection. It’ll send by itself later.'); }), slide); } }, h('i', icon('check'))),
+  const tickRow = (S, m, sub, open) => h('div.row', { style: '--ins:52px' }, h('button.tick', { type: 'button', role: 'checkbox', 'aria-checked': String(!!m.done), 'aria-label': m.text, onclick: (ev) => { const v = !m.done; ev.currentTarget.setAttribute('aria-checked', String(v)); Motion.tick(m.id); Motion.pop(m.id, ev.currentTarget.firstChild); setTimeout(() => S.set('entries', m.id, { done: v }, (v ? 'Done: ' : 'Reopen: ') + m.text).then((ok) => { if (!ok) toast('No connection. It’ll send by itself later.'); }), slide); } }, h('i', icon('check'))),
     h('button.mid', { type: 'button', style: 'min-height:32px;justify-content:center', onclick: () => open(m) }, h('span.t', { cls: m.done ? 'donetext' : '' }, m.text), sub ? h('span.s.clip', sub) : null, null));
   function openIdea(i, forEvent, onclose) {
     const text = area('What’s the video?', i ? i.text : ''), notes = area('Notes: shots, words, music, links', i ? i.notes : ''), now = i ? (eventOf(i) || {}).id : forEvent; let d;
@@ -1015,16 +1024,17 @@
   const nav = $('#tabs');
   function drawTabs() {
     const now = tabOf(route)[0];
-    nav.replaceChildren(h('div.brand', h('img', { src: '/icons/icon-192.png', alt: '' }), h('span', 'My Grill Friend', h('small', 'Morley'))),
-      h('ul', TABS.map(([id, name, ic, subs]) => h('li', h('a.tab', { href: '#' + (lastSub[id] || subs[0]), 'aria-current': id === now ? 'page' : 'false', onclick: (ev) => { if (id === now) { ev.preventDefault(); scrollTo({ top: 0, behavior: slide ? 'smooth' : 'auto' }); } } }, icon(ic), name)))),
-      h('div.foot', h('button', { type: 'button', onclick: openSettings }, icon('gear'), 'Settings')));
+    Motion.tabs(nav, 'manage', () => [h('div.brand', h('img', { src: '/icons/icon-192.png', alt: '' }), h('span', 'My Grill Friend', h('small', 'Morley'))),
+      h('ul', TABS.map(([id, name, ic, subs]) => h('li', h('a.tab', { href: '#' + (lastSub[id] || subs[0]), onclick: (ev) => { if (id === tabOf(route)[0]) { ev.preventDefault(); scrollTo({ top: 0, behavior: slide ? 'smooth' : 'auto' }); } } }, icon(ic), name)))),
+      h('div.foot', h('button', { type: 'button', onclick: openSettings }, icon('gear'), 'Settings'))], TABS.findIndex((t) => t[0] === now));
+    TABS.forEach(([id, , , subs], i) => { nav.querySelectorAll('a.tab')[i].href = '#' + (lastSub[id] || subs[0]); });
   }
   let held = false, lastW = innerWidth;
   function render() {
     const want = location.hash.slice(1), next = VIEWS[want] ? want : 'today', moved = next !== route;
     if (moved) { if (route) scrolls[route] = scrollY; route = next; const t = tabOf(route); if (lastSub[t[0]]) lastSub[t[0]] = route; drawTabs(); document.title = (SUBS[route] && route !== 'week' && route !== 'roster' ? SUBS[route] : t[1]) + ' · My Grill Friend'; $('#bar span').textContent = SUBS[route] && !['week', 'roster'].includes(route) ? SUBS[route] : t[1]; }
     const y = scrollY; held = false; drawLater = []; view.replaceChildren(...VIEWS[route]().filter(Boolean)); const run = drawLater; drawLater = []; run.forEach((f) => f());
-    view.classList.toggle('still', !moved);
+    view.classList.toggle('still', !moved); if (moved && !Opening.on && !document.body.classList.contains('waiting')) Motion.enter(view);
     if (moved) scrollTo(0, 0); else if (scrollY !== y) scrollTo(0, y);
     onScroll(); if (moved) refresh();
   }
@@ -1054,4 +1064,5 @@
   setInterval(() => { if (document.visibilityState === 'visible') loadTeam(); }, 60e3);
   addEventListener('pageshow', (ev) => { if (ev.persisted) location.reload(); });
   render();
+  if (quick) { loadTeam(); call('fileGet', { path: 'sales', have: salesVer }).then(async (f) => { if (!f.same) { await kept.set({ ver: f.ver, data: f.data }); if (!sheets.length && !typing()) location.reload(); } }).catch(() => {}); }
 })().finally(() => { const q = (x) => document.querySelector(x); document.body.classList.remove('waiting'); return Opening.land(() => (innerWidth < 900 ? q('.title .avatar img') : q('#tabs .brand img'))); });

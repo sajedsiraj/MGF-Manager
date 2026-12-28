@@ -1,0 +1,22 @@
+/* How things move, shared by the front page and the managers' side. */
+@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .2s; }
+.btn, .round, .avatar, .tick, .chips button, .names button, .levels button, .shopgrid button, .pad button, .sheet .shead button { transition: transform .3s cubic-bezier(.2,.9,.3,1.3), opacity .2s, background .2s, color .2s; }
+.btn:active:not(:disabled), .round:active:not(:disabled), .avatar:active, .chips button:active, .names button:active, .levels button:active, .shopgrid button:active, .pad button:active, .sheet .shead button:active { transform: scale(.95); transition-duration: .08s; }
+.tick:active { transform: scale(.86); transition-duration: .08s; }
+button.row, a.row { transition: background .35s; }
+button.row:active, a.row:active { transition-duration: 0s; }
+.savebar:not([hidden]) { animation: savein .36s cubic-bezier(.2,.9,.25,1.1) backwards; }
+@keyframes savein { from { opacity: 0; transform: translateY(24px); } }
+dialog::backdrop { animation-duration: .35s; }
+.sheet .sbody { will-change: scroll-position; }
+@media (max-width: 899px) {
+  .sheet { animation: rise .46s cubic-bezier(.32,.72,0,1); will-change: transform; }
+  .sheet.closing { transition: transform .3s cubic-bezier(.32,.72,0,1); }
+  dialog.closing::backdrop { transition-duration: .26s; }
+  #tabs ul { position: relative; }
+  #tabs ul::before { content: ""; position: absolute; inset: 0 auto 0 0; width: calc(100% / var(--n, 5)); border-radius: 30px; background: var(--fill); transform: translateX(calc(100% * var(--at, 0))); transition: transform .42s cubic-bezier(.3,1.14,.35,1); }
+  #tabs ul.none::before { opacity: 0; }
+  #tabs a.tab { position: relative; }
+  #tabs a.tab[aria-current="page"] { background: none; }
+}

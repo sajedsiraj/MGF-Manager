@@ -375,3 +375,6 @@ body.few3 #tabs { width: min(calc(100% - 28px), 320px); }
 .link.quiet { font-size: 14px; color: var(--ink2); margin: -4px 0 -10px; }
 .tipline { color: var(--tint); font-weight: 500; }
 .track b[style*="width:0%"], .track b[style*="width: 0%"] { min-width: 0; }
+.prog { display: flex; align-items: center; gap: 12px; padding: 0 12px; font-size: 15px; font-weight: 600; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.prog .track { flex: 1; margin: 0; height: 8px; }
+.prog .track b { min-width: 0; }

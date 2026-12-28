@@ -1,0 +1,2 @@
+// The shop's two stock lists, in the order you'd walk through them. Shared by the Stock tab and the managers' Items.
+window.AREAS = [['front', 'Front', ['Drinks', 'Ice cream', 'Syrups & toppings', 'Desserts', 'Fruit', 'Takeaway boxes & bags', 'Cleaning']], ['kitchen', 'Kitchen', ['Meat & chicken', 'Vegetables & toppings', 'Cheese & dairy', 'Bread & pizza bases', 'Fries & sides', 'Sauces', 'Dry goods']]];
