@@ -50,7 +50,7 @@ const shiftEnd = (s) => Date.parse(s.date + 'T' + s.start + ':00Z') - 8 * HOUR +
 const when12 = (ms) => at12(ms) + (dayAt(ms) === today() ? '' : ' ' + relDay(dayAt(ms)).toLowerCase());
 async function doPunch(act, btn) {
   if (busy) return; const p = S.mine.find(live);
-  if (act === 'out' && p) { const left = dueToday().filter((t) => !doneTick(t)).length; if (!await ask('Clock out now?', 'You’ve worked ' + dur(worked(p)) + ', finishing at ' + at12(nowMs()) + '.' + (left ? ' You still have ' + plural(left, 'task') + ' to tick off.' : ''), 'Clock out', 'Not yet', true)) return; }
+  if (act === 'out' && p) { const left = dueToday().filter((t) => !doneTick(t)).length, undone = S.lists.filter((l) => (lateOn() ? l.at === 'close' : l.at === 'open' || l.at === 'prep') && leftOn(l)); if (!await ask('Clock out now?', 'You’ve worked ' + dur(worked(p)) + ', finishing at ' + at12(nowMs()) + '.' + (left ? ' You still have ' + plural(left, 'task') + ' to tick off.' : '') + (undone.length ? ' Not finished: ' + undone.map((l) => l.name + ' (' + leftOn(l) + ' left)').join(', ') + '.' : ''), 'Clock out', 'Not yet', true)) return; }
   busy = true; const was = btn.textContent, big = act === 'in' || act === 'out'; btn.disabled = true; btn.textContent = big ? (S.shopSet ? 'Checking you’re at the shop…' : 'One moment…') : was;
   let r = null; try { r = await call('punch', { act, geo: big ? await position() : null }); await refresh().catch(() => {}); } catch (e) { toast(e.message); refresh().catch(() => {}); }
   busy = false; if (!r) { btn.disabled = false; btn.textContent = was; } render();
@@ -72,10 +72,10 @@ function clockCard() {
 
 // ---------- What regular staff see ----------
 function viewMine() {
-  const next = S.shifts, old = S.mine.filter(broken), due = dueToday(), left = due.filter((t) => !doneTick(t)).length, duties = S.tasks.filter((t) => t.kind === 'duty');
+  const next = S.shifts, old = S.mine.filter(broken), due = dueToday(), left = due.filter((t) => !doneTick(t)).length, duties = S.tasks.filter((t) => t.kind === 'duty'), lists = listSec(), on = S.mine.some(live);
   return [title('Hi ' + S.me.name, fmtDay(today(), { weekday: 'long', day: 'numeric', month: 'long' })), clockCard(),
-    old.length ? h('div.banner', h('div', h('b', 'You didn’t clock out'), h('p', fmtDay(dayAt(old[0].in_at), WDM) + ', in at ' + at12(old[0].in_at) + '.')), S.asks.some((f) => f.punch_id === old[0].id) ? h('span.badge', 'Sent') : h('button.btn', { type: 'button', onclick: () => openFix(old[0]) }, 'Fix it')) : null,
-    sec('Your shifts', next.length ? list(next.map((s) => row({ t: s.date === workday() ? 'Today' : relDay(s.date), s: s.note || null, v: span(s) }))) : list(h('div.empty', 'No shifts coming up.'))),
+    old.length ? h('div.banner', h('div', h('b', 'You didn’t clock out'), h('p', fmtDay(dayAt(old[0].in_at), WDM) + ', in at ' + at12(old[0].in_at) + '.')), S.asks.some((f) => f.punch_id === old[0].id) ? h('span.badge', 'Sent') : h('button.btn', { type: 'button', onclick: () => openFix(old[0]) }, 'Fix it')) : null, on ? lists : null,
+    sec('Your shifts', next.length ? list(next.map((s) => row({ t: s.date === workday() ? 'Today' : relDay(s.date), s: s.note || null, v: span(s) }))) : list(h('div.empty', 'No shifts coming up.'))), on ? null : lists,
     list(row({ t: 'Your hours', s: S.asks.length ? plural(S.asks.length, 'fix', 'fixes') + ' waiting for a manager' : 'See your week or fix a time', go: openMine }), row({ t: 'Time off', s: awayLine(), go: openAway })), bell(),
     due.length ? sec('Your tasks', list(due.map(taskRow)), { foot: left ? plural(left, 'task') + ' left today.' : 'All done for today.' }) : null,
     duties.length ? sec('You look after', list(duties.map((t) => row({ t: t.title, s: t.notes || null })))) : null];
@@ -120,10 +120,10 @@ const bellRow = () => (canBell() ? list(row({ t: 'Reminders', v: bellOn ? 'On' :
 // ---------- Today ----------
 const shiftsOn = (d) => S.shifts.filter((s) => s.date === d);
 const doneTick = (t) => S.ticks.find((x) => x.task_id === t.id && x.period === (t.kind === 'weekly' ? weekOf(workday()) : workday()));
-const dueToday = () => S.tasks.filter((t) => t.kind === 'daily' || (t.kind === 'weekly' && (t.weekday === wdIndex(workday()) || (t.weekday < wdIndex(workday()) && !doneTick(t)))));
+const dueToday = () => S.tasks.filter((t) => (t.kind === 'daily' && !t.list_id) || (t.kind === 'weekly' && (t.weekday === wdIndex(workday()) || (t.weekday < wdIndex(workday()) && !doneTick(t)))));
 const shiftRow = (s, go) => row({ t: nameOf(s.person_id), s: s.note || null, v: span(s), vs: dur(shiftMin(s)), cls: s.person_id === S.me.id ? 'mine' : '', go });
 function teamNow() {
-  const d = workday(), on = shiftsOn(d), due = dueToday(), left = due.filter((t) => !doneTick(t)).length, taskSec = due.length ? sec('Tasks today', list(due.map(taskRow)), { foot: left ? plural(left, 'task') + ' left.' : 'All done.' }) : null;
+  const d = workday(), on = shiftsOn(d), due = dueToday(), left = due.filter((t) => !doneTick(t)).length, taskSec = !due.length ? listSec() : [listSec(), sec('Tasks today', list(due.map(taskRow)), { foot: left ? plural(left, 'task') + ' left.' : 'All done.' })];
   const low = S.stock.filter((x) => x.state === 'low' || x.state === 'out'), last = Math.max(0, ...S.stock.map((x) => x.at || 0)), late = on.filter((s) => { const m = (nowMs() - Date.parse(s.date + 'T' + s.start + ':00Z') + 8 * HOUR) / MIN; return m > 10 && m < shiftMin(s) && !S.came.includes(s.person_id); });
   const alone = S.team.length < 5 && !S.team.some((p) => p.role === 'staff');
   return [S.requests.length ? sec('Wants to join', list(S.requests.map((q) => row({ dot: '--tint', t: q.name, s: 'Number ' + q.num + (q.device ? ', on ' + (/^[AEIOaeio]|^iP/.test(q.device) ? 'an ' : 'a ') + q.device : ''), v: 'Check', go: () => openRequest(q) })))) : null,
@@ -169,26 +169,50 @@ function openShift(s) {
 }
 
 // ---------- Tasks ----------
+// Shows the tick straight away and puts it back if the server says no, so a whole list can be ticked quickly.
+async function setTick(t, on) {
+  const was = doneTick(t); if (!on && was && !boss() && !was.mine) return toast('Someone else ticked that one off.'); const now = on ? { task_id: t.id, period: t.kind === 'weekly' ? weekOf(workday()) : workday(), at: nowMs(), mine: 1, person_id: S.me.id } : null;
+  S.ticks = S.ticks.filter((x) => x !== was).concat(now || []); if (redraw) redraw(); render(true); try { await call('tick', { id: t.id, on }); } catch (e) { toast(e.message); await refresh().catch(() => { S.ticks = S.ticks.filter((x) => x !== now).concat(was || []); }); render(); }
+}
+// Checklists. The ones for this part of the night come first.
+const lateOn = () => { const h = Number(perth(nowMs()).slice(11, 13)); return h >= 20 || h < 4; }, jobsOn = (l) => S.tasks.filter((t) => t.list_id === l.id), leftOn = (l) => (l.at === 'need' ? 0 : jobsOn(l).filter((t) => !doneTick(t)).length);
+const listRow = (l) => { const j = jobsOn(l), d = j.filter(doneTick).length, need = l.at === 'need'; return row({ t: l.name, s: need ? (d ? d + ' made today' : 'When something’s almost out') : null, bar: need || !j.length ? null : d / j.length, color: d === j.length ? '--up' : '--tint', v: need ? null : !j.length ? 'Empty' : d === j.length ? 'Done' : d + ' of ' + j.length, soft: true, go: () => openList(l.id) }); };
+const listsNow = () => { const o = lateOn() ? ['close', 'need', 'prep', 'open'] : ['open', 'prep', 'need', 'close']; return S.lists.slice().sort((a, b) => o.indexOf(a.at) - o.indexOf(b.at)); };
+const listSec = () => (S.lists.length ? sec('Checklists', list(listsNow().map(listRow)), boss() ? null : { foot: 'All done? Help each other out.' }) : null);
+let redraw = null;
+function openList(id) {
+  const l0 = S.lists.find((x) => x.id === id), box = h('div.sbox'), d = sheet({ title: l0.name, tall: true, body: box, onclose: () => { redraw = null; } });
+  redraw = () => {
+    const l = S.lists.find((x) => x.id === id); if (!l) { redraw = null; d.shut(); return; } $('h2', d).textContent = l.name; const jobs = jobsOn(l), parts = [...new Set(jobs.map((t) => t.part))], left = leftOn(l), sb = $('.sbody', d), y = sb.scrollTop;
+    box.replaceChildren(...[l.tip ? h('p.note.tipline', l.tip) : null, ...parts.map((p) => sec(p, list(jobs.filter((t) => t.part === p).map(taskRow)))), jobs.length ? null : empty('', 'No jobs on this one yet.'), jobs.length && l.at !== 'need' ? h('p.note', { style: 'text-align:center' }, left ? plural(left, 'job') + ' left.' : 'All done. Nice work.') : null,
+      boss() ? list(action('Add a job', () => openTask({ kind: 'daily', list_id: l.id, part: parts[parts.length - 1] || '' }), 'plus'), row({ t: 'Change this checklist', cls: 'action', plain: true, go: () => editList(l) })) : null].filter(Boolean)); sb.scrollTop = y;
+  }; redraw();
+}
+function editList(l) {
+  const name = input({ value: l.name || '', placeholder: 'Like Kitchen closing', maxLength: 60 }), tip = area('Note at the top (optional)', l.tip); let at = l.at || 'open';
+  const d = sheet({ title: l.id ? 'Change checklist' : 'New checklist', focus: l.id ? null : name, body: [h('div.list', field('Name', name)), sec('When', seg([['open', 'Opening'], ['prep', 'Prep'], ['need', 'If low'], ['close', 'Closing']], at, (v) => { at = v; d.touch(); }, 'When'), { foot: '“If low” is for things only made when they’re almost out. Those never count as left to do.' }), h('div.list', tip.el), l.id ? list(row({ t: 'Remove this checklist', cls: 'action del', plain: true, go: async () => { if (await ask('Remove “' + l.name + '”?', 'Its ' + plural(jobsOn(l).length, 'job') + ' will go too.', 'Remove')) d.shut(quick('dropList', { id: l.id }, 'Removed')); } })) : null],
+    save: { go: save('saveList', () => ({ id: l.id, name: name.value, at, tip: tip.value }), l.id ? 'Saved' : 'Checklist added') } });
+}
 function taskRow(t) {
   const done = doneTick(t), others = boss() && t.person_id && t.person_id !== S.me.id ? nameOf(t.person_id) : '', late = t.kind === 'weekly' && !done && t.weekday < wdIndex(workday());
-  const tick = h('button.tick', { type: 'button', role: 'checkbox', 'aria-checked': String(!!done), 'aria-label': t.title, onclick: async () => { const on = !done; tick.setAttribute('aria-checked', String(on)); if (!await quick('tick', { id: t.id, on })) tick.setAttribute('aria-checked', String(!!done)); } }, h('i', icon('check')));
+  const tick = h('button.tick', { type: 'button', role: 'checkbox', 'aria-checked': String(!!done), 'aria-label': t.title, onclick: () => setTick(t, !doneTick(t)) }, h('i', icon('check')));
   const info = [done ? (boss() ? 'Done by ' + (done.person_id === S.me.id ? 'you' : nameOf(done.person_id)) : done.mine ? 'Done by you' : 'Done') + (dayAt(done.at) === today() || dayAt(done.at) === workday() ? ' at ' + at12(done.at) : ' on ' + fmtDay(dayAt(done.at), { weekday: 'long' })) : late ? 'Was due ' + WDL[t.weekday] : '', others].filter(Boolean).join(', ');
   const e = h('div.row', tick, h(boss() || t.notes ? 'button.mid' : 'span.mid', { type: boss() || t.notes ? 'button' : null, onclick: boss() ? () => openTask(t) : t.notes ? () => sheet({ title: t.title, body: h('p.note.pre', t.notes) }) : null }, h('span.t', { cls: done ? 'donetext' : '' }, t.title), info ? h('span.s', info) : null, t.notes && !done ? h('span.s.clip', t.notes) : null)); e.style.setProperty('--ins', '52px'); return e;
 }
 function viewTasks() {
-  const of = (k) => S.tasks.filter((t) => t.kind === k), duties = of('duty'), wk = of('weekly').sort((a, b) => a.weekday - b.weekday), mk = (kind) => (boss() ? { right: add('Add', () => openTask({ kind })) } : {});
+  const openEdit = () => editList({}), of = (k) => S.tasks.filter((t) => t.kind === k && !t.list_id), duties = of('duty'), wk = of('weekly').sort((a, b) => a.weekday - b.weekday), mk = (kind) => (boss() ? { right: add('Add', () => openTask({ kind })) } : {});
   const groups = [...new Set(duties.map((t) => t.person_id || ''))].sort((a, b) => (b === S.me.id) - (a === S.me.id) || (a === '') - (b === ''));
-  return [title('Tasks'), 
+  return [title('Tasks'), sec('Checklists', S.lists.length ? list(listsNow().map(listRow)) : list(h('div.empty', 'Lists to tick off, like opening and closing.')), boss() ? { right: add('New', () => openEdit()) } : null),
     sec('Responsibilities', duties.length ? list(groups.flatMap((g) => duties.filter((t) => (t.person_id || '') === g).map((t) => row({ t: t.title, s: [g ? (g === S.me.id ? 'You' : nameOf(g)) : 'Everyone', t.notes].filter(Boolean).join('. '), go: boss() ? () => openTask(t) : null })))) : list(h('div.empty', boss() ? 'What each person looks after, like the fryers or the front counter.' : 'Nothing set for you yet.')), mk('duty')),
-    sec('Every day', of('daily').length ? list(of('daily').map(taskRow)) : list(h('div.empty', 'No daily tasks yet.')), mk('daily')),
+    sec('Every day', of('daily').length ? list(of('daily').map(taskRow)) : list(h('div.empty', 'Daily jobs that aren’t on a checklist.')), mk('daily')),
     sec('This week', wk.length ? h('div.cols', [...new Set(wk.map((t) => t.weekday))].map((n) => h('div.sec', h('p.foot', n === wdIndex(today()) ? WDL[n] + ', today' : WDL[n]), list(wk.filter((t) => t.weekday === n).map(taskRow))))) : list(h('div.empty', 'No weekly tasks yet.')), Object.assign({ foot: wk.length ? 'Weekly tasks start fresh every Monday.' : null }, mk('weekly')))];
 }
 function openTask(t) {
-  const name = input({ value: t.title || '', placeholder: t.kind === 'duty' ? 'Like Front counter' : 'Like Clean the fryers', maxLength: 120 }), notes = area('How to do it (optional)', t.notes); let kind = t.kind, wd = String(t.weekday == null ? wdIndex(today()) : t.weekday), who = t.person_id || '';
+  const name = input({ value: t.title || '', placeholder: t.kind === 'duty' ? 'Like Front counter' : 'Like Clean the fryers', maxLength: 120 }), notes = area('How to do it (optional)', t.notes); let kind = t.kind, wd = String(t.weekday == null ? wdIndex(today()) : t.weekday), who = t.person_id || ''; const inList = !!t.list_id, part = input({ value: t.part || '', placeholder: 'Optional, like Before we open', maxLength: 40 });
   const drop = (label, opts, get, set) => { const txt = h('span'), s = h('select', { 'aria-label': label, onchange: () => { set(s.value); txt.textContent = s.selectedOptions[0].textContent; } }, opts.map(([v, n]) => h('option', { value: v }, n))); s.value = get(); txt.textContent = s.selectedOptions[0].textContent; return h('div.row.f.when', h('span', label), h('span.pillval', txt, s)); };
   const dayRow = drop('Day', WDL.map((n, i) => [String(i), n]), () => wd, (v) => { wd = v; }); dayRow.hidden = kind !== 'weekly';
-  const d = sheet({ title: t.id ? 'Change task' : 'New task', focus: t.id ? null : name, body: [seg([['daily', 'Daily'], ['weekly', 'Weekly'], ['duty', 'Responsibility']], kind, (v) => { kind = v; dayRow.hidden = v !== 'weekly'; d.touch(); }, 'Type'), h('div.list', field('Task', name), drop('Who', [['', 'Everyone']].concat(S.people.map((p) => [p.id, p.name])), () => who, (v) => { who = v; }), dayRow, notes.el), t.id ? list(row({ t: 'Remove', cls: 'action del', plain: true, go: async () => { if (await ask('Remove “' + t.title + '”?', '', 'Remove')) d.shut(quick('dropTask', { id: t.id }, 'Removed')); } })) : null],
-    save: { go: save('saveTask', () => ({ id: t.id, title: name.value, notes: notes.value, kind, weekday: Number(wd), person: who || null }), 'Saved') } });
+  const d = sheet({ title: inList ? (t.id ? 'Change job' : 'New job') : t.id ? 'Change task' : 'New task', focus: t.id ? null : name, body: [inList ? null : seg([['daily', 'Daily'], ['weekly', 'Weekly'], ['duty', 'Responsibility']], kind, (v) => { kind = v; dayRow.hidden = v !== 'weekly'; d.touch(); }, 'Type'), h('div.list', field(inList ? 'Job' : 'Task', name), inList ? field('Heading', part) : drop('Who', [['', 'Everyone']].concat(S.people.map((p) => [p.id, p.name])), () => who, (v) => { who = v; }), dayRow, notes.el), t.id ? list(row({ t: 'Remove', cls: 'action del', plain: true, go: async () => { if (await ask('Remove “' + t.title + '”?', '', 'Remove')) d.shut(quick('dropTask', { id: t.id }, 'Removed')); } })) : null],
+    save: { go: save('saveTask', () => ({ id: t.id, title: name.value, notes: notes.value, kind, weekday: Number(wd), person: who || null, list: t.list_id || null, part: part.value }), 'Saved') } });
 }
 
 // ---------- Stock ----------
@@ -323,10 +347,10 @@ const route = () => { const r = location.hash.slice(1), t = TABS[S && S.kind]; r
 const typing = () => { const a = document.activeElement; return a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
 let shown = '';
 function render(force) {
-  if (!S) return; if (landing || busy || (!force && (pressing || sheets.length || typing()))) { held = true; return; } held = false;
+  if (!S) return; if (redraw && !pressing && !busy) redraw(); if (landing || busy || (!force && (pressing || sheets.length || typing()))) { held = true; return; } held = false;
   const t = TABS[S.kind], r = t ? route() : S.kind; document.body.classList.toggle('solo', !t); document.body.classList.toggle('few3', !!t && t.length < 4);
   if (t) $('#tabs').replaceChildren(h('div.brand', h('img', { src: '/icons/icon-192.png', alt: '' }), h('span', 'My Grill Friend', h('small', 'Staff'))), h('ul', { style: '--n:' + t.length }, t.map(([id, n, ic]) => h('li', h('a.tab', { href: id === 'home' ? '/manage/' : '#' + id, 'aria-current': id === r ? 'page' : null }, icon(ic), n)))));
-  const y = shown === r ? scrollY : 0; view.replaceChildren(...(t ? t.find((x) => x[0] === r)[3]() : S.kind === 'shop' ? viewShop() : S.kind === 'waiting' ? viewWaiting() : S.kind === 'locked' ? viewLocked() : viewJoin()).filter(Boolean)); if (!t && S.kind !== 'shop' && !window.Opening.on) view.firstChild.classList.add('moved'); shown = r; scrollTo(0, y);
+  const y = shown === r ? scrollY : 0; view.replaceChildren(...(t ? t.find((x) => x[0] === r)[3]() : S.kind === 'shop' ? viewShop() : S.kind === 'waiting' ? viewWaiting() : S.kind === 'locked' ? viewLocked() : viewJoin()).flat(2).filter(Boolean)); if (!t && S.kind !== 'shop' && !window.Opening.on) view.firstChild.classList.add('moved'); shown = r; scrollTo(0, y);
 }
 hooks.closed = () => { if (held && !typing()) render(); };
 // Never redraw between a finger going down and its tap landing, or the tap would be lost.

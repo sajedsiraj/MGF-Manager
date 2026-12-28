@@ -195,9 +195,16 @@ async function copyWeek(c, b) {
   await c.db.batch(rows.map((s) => c.db.prepare('INSERT INTO shifts (id, person_id, date, start, end, note) VALUES (?, ?, ?, ?, ?, ?)').bind(newId(), s.person_id, addDays(s.date, 7), s.start, s.end, s.note))); return { ok: true, n: rows.length };
 }
 async function saveTask(c, b) {
-  const title = text(b.title, 120, 'task', true), notes = text(b.notes, 1000, 'notes'), kind = oneOf(b.kind, ['duty', 'daily', 'weekly'], 'type'), wd = kind === 'weekly' ? oneOf(b.weekday, [0, 1, 2, 3, 4, 5, 6], 'day') : null, who = b.person ? (await person(c, b.person)).id : null;
-  if (b.id) await c.db.prepare('UPDATE tasks SET title = ?, notes = ?, kind = ?, weekday = ?, person_id = ? WHERE id = ?').bind(title, notes, kind, wd, who, String(b.id)).run(); else await c.db.prepare('INSERT INTO tasks (id, title, notes, kind, weekday, person_id, created) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(newId(), title, notes, kind, wd, who, c.now).run(); return { ok: true };
+  const l = b.list ? await listOf(c, b.list) : null, part = l ? text(b.part, 40, 'heading') : '', title = text(b.title, 120, 'task', true), notes = text(b.notes, 1000, 'notes'), kind = l ? 'daily' : oneOf(b.kind, ['duty', 'daily', 'weekly'], 'type'), wd = kind === 'weekly' ? oneOf(b.weekday, [0, 1, 2, 3, 4, 5, 6], 'day') : null, who = b.person && !l ? (await person(c, b.person)).id : null;
+  if (b.id) await c.db.prepare('UPDATE tasks SET title = ?, notes = ?, kind = ?, weekday = ?, person_id = ?, list_id = ?, part = ? WHERE id = ?').bind(title, notes, kind, wd, who, l ? l.id : null, part, String(b.id)).run(); else await c.db.prepare('INSERT INTO tasks (id, title, notes, kind, weekday, person_id, created, list_id, part) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(newId(), title, notes, kind, wd, who, c.now, l ? l.id : null, part).run(); return { ok: true };
 }
+async function listOf(c, id) { const l = await c.db.prepare('SELECT * FROM lists WHERE id = ? AND active = 1').bind(String(id)).first(); if (!l) throw new Bad('That checklist is gone.', 404); return l; }
+async function saveList(c, b) {
+  const name = text(b.name, 60, 'name', true), at = oneOf(b.at, ['open', 'prep', 'need', 'close'], 'time'), tip = text(b.tip, 300, 'note');
+  if (b.id) { const l = await listOf(c, b.id); await c.db.prepare('UPDATE lists SET name = ?, at = ?, tip = ? WHERE id = ?').bind(name, at, tip, l.id).run(); return { ok: true, id: l.id }; }
+  const id = newId(); await c.db.prepare('INSERT INTO lists (id, name, at, tip, created) VALUES (?, ?, ?, ?, ?)').bind(id, name, at, tip, c.now).run(); return { ok: true, id };
+}
+async function dropList(c, b) { const l = await listOf(c, b.id); await c.db.batch([c.db.prepare('UPDATE lists SET active = 0 WHERE id = ?').bind(l.id), c.db.prepare('UPDATE tasks SET active = 0 WHERE list_id = ?').bind(l.id), log(c, 'Removed the checklist ' + l.name)]); return { ok: true }; }
 async function dropTask(c, b) { await c.db.prepare('UPDATE tasks SET active = 0 WHERE id = ?').bind(String(b.id)).run(); return { ok: true }; }
 async function saveStock(c, b) {
   const name = text(b.name, 80, 'item', true), cat = text(b.category, 40, 'category'); if ((await all(c.db.prepare('SELECT id, name FROM stock WHERE active = 1'))).some((x) => x.id !== b.id && x.name.toLowerCase() === name.toLowerCase())) throw new Bad(name + ' is already on the list.');
@@ -273,28 +280,29 @@ export async function remind(env, now) {
 
 // ---------- What each kind of sign-in gets to see ----------
 // Regular staff get the bare minimum: their own clock, coming shifts and tasks, and the stock list. Nothing about anyone else, no pay, and no hours except the shift they've just done.
+const CHECKLISTS = 'SELECT id, name, at, tip FROM lists WHERE active = 1 ORDER BY created';
 async function staffState(c, date, mon) {
-  const db = c.db, id = c.me.id, [shifts, tasks, ticks, stock, mine, shop, till, asks, away] = await Promise.all([
+  const db = c.db, id = c.me.id, [shifts, tasks, ticks, stock, mine, shop, till, asks, away, lists] = await Promise.all([
     all(db.prepare('SELECT id, date, start, end, note FROM shifts WHERE person_id = ? AND date BETWEEN ? AND ? ORDER BY date, start').bind(id, date, addDays(date, 27))),
-    all(db.prepare('SELECT id, title, notes, kind, weekday FROM tasks WHERE active = 1 AND (person_id IS NULL OR person_id = ?) ORDER BY created').bind(id)),
+    all(db.prepare('SELECT id, title, notes, kind, weekday, list_id, part FROM tasks WHERE active = 1 AND (person_id IS NULL OR person_id = ?) ORDER BY created').bind(id)),
     all(db.prepare("SELECT x.task_id, x.period, x.at, x.person_id = ? AS mine FROM ticks x JOIN tasks t ON t.id = x.task_id AND t.active = 1 AND (t.person_id IS NULL OR t.person_id = ?) WHERE x.period = CASE t.kind WHEN 'weekly' THEN ? ELSE ? END").bind(id, id, mon, date)),
     all(db.prepare('SELECT id, name, category, state FROM stock WHERE active = 1 ORDER BY category, name COLLATE NOCASE')),
     all(db.prepare('SELECT id, in_at, out_at, brk_at, brk_min, missing FROM punches WHERE person_id = ? AND removed = 0 AND in_at > ? AND (missing = 1 OR out_at IS NULL OR in_at > ?) ORDER BY in_at').bind(id, c.now - 28 * DAY, startOf(workDay(c.now)) + 4 * HOUR)), db.prepare("SELECT 1 x FROM settings WHERE k = 'shop'").first(), db.prepare("SELECT data FROM files WHERE path = 'till-data.json'").first(),
-    all(db.prepare('SELECT id, punch_id, date, start, end, brk FROM fixes WHERE person_id = ? ORDER BY date').bind(id)), all(db.prepare('SELECT id, start, end, note, state FROM away WHERE person_id = ? AND end >= ? ORDER BY start').bind(id, date))]);
-  return { asks, away, kind: 'staff', low: ((till && JSON.parse(till.data).low) || []).map((x) => String(x.id).slice(4)).filter((x) => COINS.includes(x)), now: c.now, me: { name: c.me.name }, shifts, tasks, ticks, stock, mine, shopSet: !!shop };
+    all(db.prepare('SELECT id, punch_id, date, start, end, brk FROM fixes WHERE person_id = ? ORDER BY date').bind(id)), all(db.prepare('SELECT id, start, end, note, state FROM away WHERE person_id = ? AND end >= ? ORDER BY start').bind(id, date)), all(db.prepare(CHECKLISTS))]);
+  return { lists, asks, away, kind: 'staff', low: ((till && JSON.parse(till.data).low) || []).map((x) => String(x.id).slice(4)).filter((x) => COINS.includes(x)), now: c.now, me: { name: c.me.name }, shifts, tasks, ticks, stock, mine, shopSet: !!shop };
 }
 async function state(c) {
   if (!c.session) { const q = c.hash && await c.db.prepare('SELECT name, num FROM requests WHERE hash = ? AND at > ?').bind(c.hash, c.now - 3 * DAY).first(); return q ? { kind: 'waiting', name: q.name, num: q.num } : c.locked ? { kind: 'locked', name: c.locked.name } : { kind: 'none' }; } const db = c.db, date = workDay(c.now), mon = mondayOf(date);
   const [people, open] = await Promise.all([all(db.prepare('SELECT id, name, role, pin IS NOT NULL AS ready FROM people WHERE active = 1 ORDER BY name COLLATE NOCASE')), all(db.prepare('SELECT person_id, in_at, brk_at FROM punches WHERE in_at > ? AND ' + OPEN).bind(c.now - 16 * HOUR))]);
   if (c.session.kind === 'shop') return { kind: 'shop', now: c.now, people: people.map((p) => { const o = open.find((x) => x.person_id === p.id); return { id: p.id, name: p.name, ready: !!p.ready, on: o ? (o.brk_at ? 'break' : 'in') : '' }; }) };
   if (c.me.role !== 'manager') return staffState(c, date, mon);
-  const [shifts, tasks, ticks, stock, mine, shop] = await Promise.all([
+  const [shifts, tasks, ticks, stock, mine, shop, lists] = await Promise.all([
     all(db.prepare('SELECT id, person_id, date, start, end, note FROM shifts WHERE date BETWEEN ? AND ? ORDER BY date, start').bind(addDays(mon, -28), addDays(mon, 62))),
-    all(db.prepare('SELECT id, title, notes, kind, weekday, person_id FROM tasks WHERE active = 1 ORDER BY created')),
+    all(db.prepare('SELECT id, title, notes, kind, weekday, person_id, list_id, part FROM tasks WHERE active = 1 ORDER BY created')),
     all(db.prepare('SELECT x.task_id, x.period, x.person_id, x.at FROM ticks x JOIN tasks t ON t.id = x.task_id WHERE x.period = CASE t.kind WHEN \'weekly\' THEN ? ELSE ? END').bind(mon, date)),
     all(db.prepare('SELECT id, name, category, state, at, person_id FROM stock WHERE active = 1 ORDER BY category, name COLLATE NOCASE')),
-    all(db.prepare('SELECT ' + FIELDS + ' FROM punches WHERE person_id = ? AND removed = 0 AND in_at >= ? ORDER BY in_at').bind(c.me.id, startOf(addDays(mon, -28)))), db.prepare("SELECT 1 x FROM settings WHERE k = 'shop'").first()]);
-  const seen = new Set(tasks.map((t) => t.id)), out = { kind: c.me.role, now: c.now, me: { id: c.me.id, name: c.me.name }, people: people.map((p) => ({ id: p.id, name: p.name })), shifts, tasks, ticks: ticks.filter((t) => seen.has(t.task_id)), stock, mine, shopSet: !!shop };
+    all(db.prepare('SELECT ' + FIELDS + ' FROM punches WHERE person_id = ? AND removed = 0 AND in_at >= ? ORDER BY in_at').bind(c.me.id, startOf(addDays(mon, -28)))), db.prepare("SELECT 1 x FROM settings WHERE k = 'shop'").first(), all(db.prepare(CHECKLISTS))]);
+  const seen = new Set(tasks.map((t) => t.id)), out = { kind: c.me.role, now: c.now, me: { id: c.me.id, name: c.me.name }, people: people.map((p) => ({ id: p.id, name: p.name })), shifts, lists, tasks, ticks: ticks.filter((t) => seen.has(t.task_id)), stock, mine, shopSet: !!shop };
   const [team, phones, devices, fix, came, requests, fixes, away] = await Promise.all([all(db.prepare('SELECT id, name, role, rate, rate_sat, rate_sun, pin IS NOT NULL AS ready FROM people WHERE active = 1 ORDER BY name COLLATE NOCASE')), all(db.prepare('SELECT person_id, COUNT(*) n FROM sessions WHERE person_id IS NOT NULL GROUP BY person_id')), all(db.prepare("SELECT id, label, seen FROM sessions WHERE kind = 'shop' ORDER BY created")), all(db.prepare('SELECT ' + FIELDS + ' FROM punches WHERE removed = 0 AND (missing = 1 OR (out_at IS NULL AND in_at <= ?)) ORDER BY in_at').bind(c.now - 16 * HOUR)), all(db.prepare('SELECT DISTINCT person_id FROM punches WHERE removed = 0 AND in_at > ?').bind(c.now - 12 * HOUR)), all(db.prepare('SELECT id, name, num, device, at FROM requests WHERE at > ? ORDER BY at').bind(c.now - 3 * DAY)),
     all(db.prepare('SELECT f.*, x.in_at, x.out_at, x.brk_min FROM fixes f JOIN people p ON p.id = f.person_id AND p.active = 1 LEFT JOIN punches x ON x.id = f.punch_id ORDER BY f.at')), all(db.prepare("SELECT a.id, a.person_id, a.start, a.end, a.note, a.state FROM away a JOIN people p ON p.id = a.person_id AND p.active = 1 WHERE a.state <> 'no' AND a.end >= ? ORDER BY a.start").bind(addDays(mon, -28)))]);
   return Object.assign(out, { requests, fixes, away, came: came.map((x) => x.person_id), team: team.map((p) => Object.assign(p, { ready: !!p.ready, phones: (phones.find((x) => x.person_id === p.id) || {}).n || 0 })), open, devices, fix, gone: Object.fromEntries((await all(db.prepare('SELECT id, name FROM people WHERE active = 0'))).map((p) => [p.id, p.name])) });
@@ -304,7 +312,7 @@ const ACTIONS = {
   state: ['anyone', state], join: ['anyone', join], askJoin: ['anyone', askJoin], unask: ['anyone', unask], unlock: ['anyone', unlock], forget: ['anyone', forget], tillCount: ['person', tillCount], tillLow: ['person', tillLow],
   myHours: ['person', myHours], askFix: ['person', askFix], dropFix: ['person', dropFix], askAway: ['person', askAway], dropAway: ['person', dropAway], pushOn: ['person', pushOn], pushOff: ['person', pushOff], pushKey: ['person', pushKey], nudges: ['person', nudges],
   answerFix: ['manager', answerFix], answerAway: ['manager', answerAway], approve: ['manager', approve], fileGet: ['manager', fileGet], filePut: ['manager', filePut], letIn: ['manager', letIn], turnAway: ['manager', turnAway], leave: ['signedin', leave], shopPunch: ['shop', shopPunch], punch: ['person', punch], tick: ['person', tick], stockCheck: ['person', stockCheck],
-  savePerson: ['manager', savePerson], removePerson: ['manager', removePerson], invite: ['manager', invite], signOut: ['manager', signOut], saveShift: ['manager', saveShift], dropShift: ['manager', dropShift], copyWeek: ['manager', copyWeek], saveTask: ['manager', saveTask], dropTask: ['manager', dropTask],
+  savePerson: ['manager', savePerson], removePerson: ['manager', removePerson], invite: ['manager', invite], signOut: ['manager', signOut], saveShift: ['manager', saveShift], dropShift: ['manager', dropShift], copyWeek: ['manager', copyWeek], saveTask: ['manager', saveTask], dropTask: ['manager', dropTask], saveList: ['manager', saveList], dropList: ['manager', dropList],
   saveStock: ['manager', saveStock], dropStock: ['manager', dropStock], hours: ['manager', hours], savePunch: ['manager', savePunch], dropPunch: ['manager', dropPunch], setShop: ['manager', setShop]
 };
 const allowed = { anyone: () => true, signedin: (c) => !!c.session, shop: (c) => !!c.session && c.session.kind === 'shop', person: (c) => !!c.me, manager: (c) => !!c.me && c.me.role === 'manager' };

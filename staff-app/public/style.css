@@ -373,3 +373,5 @@ body.few3 #tabs { width: min(calc(100% - 28px), 320px); }
 .sheet .stepper .round { background: var(--raised); }
 .warned { color: var(--tint); }
 .link.quiet { font-size: 14px; color: var(--ink2); margin: -4px 0 -10px; }
+.tipline { color: var(--tint); font-weight: 500; }
+.track b[style*="width:0%"], .track b[style*="width: 0%"] { min-width: 0; }

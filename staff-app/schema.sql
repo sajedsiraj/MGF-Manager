@@ -9,7 +9,9 @@ CREATE TABLE IF NOT EXISTS punches (id TEXT PRIMARY KEY, person_id TEXT NOT NULL
 CREATE INDEX IF NOT EXISTS punches_in ON punches (in_at);
 -- Nobody can be clocked in twice at once, even if two taps arrive together.
 CREATE UNIQUE INDEX IF NOT EXISTS punches_open ON punches (person_id) WHERE out_at IS NULL AND missing = 0 AND removed = 0;
-CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL CHECK (kind IN ('duty','daily','weekly')), weekday INTEGER, person_id TEXT, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL CHECK (kind IN ('duty','daily','weekly')), weekday INTEGER, person_id TEXT, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL, list_id TEXT, part TEXT NOT NULL DEFAULT '');
+-- Checklists. A daily task with a list_id belongs to one, under the heading in `part`. The jobs on a 'need' list are only done when something runs low, so they never count as left to do.
+CREATE TABLE IF NOT EXISTS lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, at TEXT NOT NULL CHECK (at IN ('open','prep','need','close')), tip TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ticks (task_id TEXT NOT NULL, period TEXT NOT NULL, person_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (task_id, period));
 CREATE TABLE IF NOT EXISTS stock (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '', state TEXT, at INTEGER, person_id TEXT, active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS stock_log (stock_id TEXT NOT NULL, state TEXT NOT NULL, person_id TEXT, at INTEGER NOT NULL);

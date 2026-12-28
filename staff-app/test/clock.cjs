@@ -20,7 +20,7 @@ const CASES = [
   const b = await chromium.launch(); let bad = 0;
   await Promise.all(CASES.map(async ([name, at, shifts, mine, want, not, asks]) => {
     const c = await b.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined, timezoneId: 'Europe/London', reducedMotion: 'reduce' }), p = await c.newPage(), errs = []; p.on('pageerror', (e) => errs.push(e.message)); await p.clock.setFixedTime(P(at));
-    await p.route('**/api/state', (r) => r.fulfill({ json: { kind: 'staff', now: P(at), me: { name: 'Ana' }, shifts, tasks: [mop], ticks: [], stock: [], mine, asks: asks || [], away: [], shopSet: false, low: [] } })); await p.goto(U); await p.getByText('Hi Ana').last().waitFor(); await p.waitForFunction(() => !document.querySelector('#splash, .landing')); const t = await p.locator('#view').innerText();
+    await p.route('**/api/state', (r) => r.fulfill({ json: { kind: 'staff', now: P(at), me: { name: 'Ana' }, shifts, lists: [], tasks: [mop], ticks: [], stock: [], mine, asks: asks || [], away: [], shopSet: false, low: [] } })); await p.goto(U); await p.getByText('Hi Ana').last().waitFor(); await p.waitForFunction(() => !document.querySelector('#splash, .landing')); const t = await p.locator('#view').innerText();
     const miss = want.filter((x) => !t.includes(x)).concat((not || []).filter((x) => t.includes(x)).map((x) => 'not ' + x), errs); if (miss.length) bad++; console.log((miss.length ? 'FAIL ' : 'ok   ') + name + (miss.length ? ': ' + miss.join(' | ') + '\n' + t : '')); if (OUT) await p.screenshot({ path: OUT + '/k-' + name.replace(/ /g, '-') + '.png' }); await c.close();
   }));
   console.log(bad ? bad + ' FAILED' : 'ALL PASSED ' + CASES.length); await b.close(); process.exit(bad ? 1 : 0);
