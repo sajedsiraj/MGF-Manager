@@ -76,7 +76,9 @@
   let quick = false; const seen = Motion.kept();
   try { const k = await kept.get(); if (k && seen) { D = k.data; salesVer = k.ver; TEAM = seen[1]; quick = true; } else { const [f, t] = await Promise.all([call('fileGet', { path: 'sales', have: k ? k.ver : undefined }), call('state').catch(() => null)]); if (f.same && k) D = k.data; else { D = f.data; kept.set({ ver: f.ver, data: f.data }); } salesVer = f.ver; TEAM = t; if (t) Motion.keep(t.now - Date.now(), t); } } catch (e) {}
   if (!D || !D.abacus) { view.replaceChildren(h('div.empty', h('b', 'Couldn’t load the numbers'), 'Check your connection and try again.'), h('button.btn', { type: 'button', onclick: () => location.reload() }, 'Try again')); return; }
-  const AB = D.abacus.days, NO = D.nextorder.days, ABW = D.abacus.weeks, through = D.through, firstDay = D.firstMonday;
+  // Dishes renamed on the till on 29 Dec 2026: older weeks count under the new name.
+  const RENAMED = { 'Tropicano Philly': 'Tropicana Philly', 'Tropicano Burger': 'Tropicana Burger', 'Tropicano Dog': 'Tropicana Dog', 'Honey Bee Fries': 'Honey Bae Fries', 'Hot Stuff Fries': 'Hot Shot Fries', 'Honey Bae Philly': 'Honey Garlic Philly' };
+  const AB = D.abacus.days, NO = D.nextorder.days, ABW = Object.fromEntries(Object.entries(D.abacus.weeks).map(([w, rows]) => [w, rows.map(([n, ...x]) => [RENAMED[n] || n, ...x])])), through = D.through, firstDay = D.firstMonday;
   const loadedDay = today(), thisMonday = weekOf(loadedDay);
   // Weeks run Monday to Sunday. A week counts as complete once its Sunday is in the data.
   const weeks = []; for (let m = firstDay; m <= through || m <= thisMonday; m = addDays(m, 7)) weeks.push(m);
