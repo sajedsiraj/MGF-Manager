@@ -1,7 +1,7 @@
 // The New Year film, short cut: Apple-style calendar -> its days become stars -> cinema credits -> fireworks.
 (() => {
   const W = 1080, H = 1920, CX = 540, CY = 960, TAU = Math.PI*2, RED = [212,26,16], GOLDT = [245,176,46], WHITE = [255,250,242];
-  const old = window.ready; window.ready = old.then(() => Promise.all([['Inter','500','inter-500'],['Inter','600','inter-600'],['Inter','700','inter-700'],['Cred','500','lora-500'],['Cred','600','lora-600']].map(async ([f,w,u]) => { const ff = new FontFace(f,`url(${u}.woff2)`,{ weight:w }); await ff.load(); document.fonts.add(ff); })));
+  const old = window.ready; window.ready = old.then(() => Promise.all([['Inter','500','inter-500'],['Inter','600','inter-600'],['Inter','700','inter-700'],['Cred','500','archivo-narrow-500'],['Cred','600','archivo-narrow-600']].map(async ([f,w,u]) => { const ff = new FontFace(f,`url(${u}.woff2)`,{ weight:w }); await ff.load(); document.fonts.add(ff); })));
   const sm = (v) => { v = cl(v); return v*v*(3-2*v); }, smr = (v) => { v = cl(v); return v*v*v*(v*(v*6-15)+10); }, lerp = (a,b,k) => a+(b-a)*k;
   const spring = (t,f = 9,d = 6.5) => t <= 0 ? 0 : 1-Math.exp(-d*t)*Math.cos(f*t);
   // ---- days laid out as a year ----
@@ -33,7 +33,7 @@
     x.fillStyle = k(1); x.beginPath(); x.roundRect(347,1893,386,11,6); x.fill(); }
   let LATE = null;
   // The red day circle. roll 0..1 turns 31 into 1.
-  function badge(X,Y,R,n,roll,a,glow) { if (a <= 0 || R <= 0) return; x.save(); x.globalAlpha = a; if (glow > 0) { const g = x.createRadialGradient(X,Y,R*.6,X,Y,R*3.2); g.addColorStop(0,`rgba(212,26,16,${.42*glow})`); g.addColorStop(1,'rgba(212,26,16,0)'); x.fillStyle = g; x.fillRect(X-R*3.2,Y-R*3.2,R*6.4,R*6.4); } x.fillStyle = rgb(RED); x.beginPath(); x.arc(X,Y,R,0,TAU); x.fill(); x.clip(); x.fillStyle = '#fff'; x.textAlign = 'center'; const f = R*1.286; x.font = `600 ${f}px Inter`; const e = smr(roll); x.fillText('31',X,Y+f*.36-e*R*2.1); if (roll > 0) x.fillText('1',X,Y+f*.36+(1-e)*R*2.1); x.restore(); }
+  function badge(X,Y,R,n,roll,a,glow) { if (a <= 0 || R <= 0) return; x.save(); x.globalAlpha = a; x.fillStyle = rgb(RED); x.beginPath(); x.arc(X,Y,R,0,TAU); x.fill(); x.clip(); x.fillStyle = '#fff'; x.textAlign = 'center'; const f = R*1.286; x.font = `600 ${f}px Inter`; const e = smr(roll); x.fillText('31',X,Y+f*.36-e*R*2.1); if (roll > 0) x.fillText('1',X,Y+f*.36+(1-e)*R*2.1); x.restore(); }
   function calendar(t, dark) { const C = cam(t), S = (p) => [(p.x-C.x)*C.s+CX,(p.y-C.y)*C.s+CY], v = Math.round(255*(1-dark)), txt = 1-sm(dark*1.5); x.fillStyle = `rgb(${v},${v},${v})`; x.fillRect(0,0,W,H);
     const b = ball(t), bm = DAYS[b.i].m; x.textBaseline = 'alphabetic'; x.textAlign = 'left'; const [tx,ty] = S({ x:52,y:338 }); x.font = `700 ${84*C.s}px Inter`; x.fillStyle = rgb(RED,txt); x.fillText('2026',tx,ty);
     x.fillStyle = `rgba(60,60,67,${txt*.18})`; const [lx,ly] = S({ x:55,y:362 }); x.fillRect(lx,ly,(W-110)*C.s,2);
@@ -48,7 +48,7 @@
   // ---- credits ----
   const L = []; let y = 0; const line = (s,o) => { y += o.g; L.push({ s, y, size:o.z || 46, w:o.w || 700, col:o.c || WHITE, al:o.al || 'center', x:o.x ?? CX, ls:o.ls || 0 }); };
   // One roll from start to finish: the red 31, the letter, the credits, and the 31 again.
-  const say = (gap,...l) => l.forEach((t,i) => line(t,{ g:i ? 100 : gap, z:78, w:600 })), gold = (t,g) => line(t,{ g, z:54, w:500, c:GOLDT });
+  const say = (gap,...l) => l.forEach((t,i) => line(t,{ g:i ? 98 : gap, z:84, w:600, c:GOLDT })), gold = (t,g) => line(t,{ g, z:84, w:600, c:GOLDT });
   gold('To all our customers,',0); say(108,'it’s been a lovely year','serving you.');
   say(180,'Some of you came','for the very first time.','Some of you','feel like family.');
   say(180,'You waited','when we were busy.','You were kind','when we were tired.','And you came back.');
@@ -56,8 +56,9 @@
   say(180,'Every order, every smile,','every “see you next time”','kept us going.');
   say(180,'Thank you','for being a part','of our journey.');
   gold('With love,',180); say(108,'the whole team','at My Grill Friend');
-  const cred = (g,a,...b) => { gold(a,g); b.forEach((t,i) => line(t,{ g:i ? 88 : 98, z:72, w:600 })); };
-  const CY0 = y+310; cred(310,'Starring','Everyone who walked','through our door'); cred(210,'Special thanks from','The front counter'); line('The grill',{ g:128, z:72, w:600 }); line('All of our staff',{ g:128, z:72, w:600 }); line('at My Grill Friend',{ g:88, z:72, w:600 }); cred(210,'Made possible by','You');
+  // the cast list: small label on the left, CAPITALS on the right, one colour
+  const cred = (g,a,...b) => b.forEach((t,i) => { line(i ? '' : a,{ g:i ? 78 : g, z:54, w:600, c:GOLDT, al:'right', x:466 }); line(t.toUpperCase(),{ g:0, z:54, w:600, c:GOLDT, al:'left', x:502 }); });
+  const CY0 = y+330; cred(330,'Starring','Everyone who','walked through','our door'); cred(112,'Also starring','Your friends','and family'); cred(112,'Special thanks from','The front counter','The grill','All of our staff'); cred(112,'Made possible by','You');
   const BY = y+640, V = 210, ROLL = CARD1, off = 1480, DIST = BY+off-900, TB = [0]; { let p = 0, i = 0; while (p < DIST-.4 && i < 12000) { p = Math.min(DIST,p+Math.min(V*smr((i/60+.12)/1.3),Math.max(12,Math.sqrt(2*230*Math.max(0,DIST-p))*.94))/60); TB.push(p); i++; } }
   const STOP = ROLL+TB.length/60-.35, BACK = STOP, MID = STOP+1.35, GO = MID+.62, CARD = GO+3.7, END = CARD+4.4, CRED = ROLL+TB.findIndex((p) => p > CY0+off-1650)/60;
   const scroll = (t) => { const f = Math.max(0,(t-ROLL)*60), k = Math.floor(f); return k >= TB.length-1 ? DIST : lerp(TB[k],TB[k+1],f-k); };
@@ -73,9 +74,9 @@
   function space(t) { x.fillStyle = '#000'; x.fillRect(0,0,W,H); const dr = scroll(t)*.22; const inn2 = sm((t-CARD1)/3); STAR.forEach((s) => { const Y = ((s.y-Math.max(0,dr)*(.3+s.r*.4))%H+H)%H, a = inn2*s.a*(.7+.3*Math.sin(t*s.w*2+s.tw)); x.fillStyle = rgb(s.c > .8 ? [245,176,46] : [255,240,216],a); x.beginPath(); x.arc(s.x,Y,s.r,0,TAU); x.fill(); }); }
   function credits(t) { space(t); if (t > GO-.01) { x.save(); x.globalCompositeOperation = 'lighter'; SKY.forEach((b,i) => shellB(b,i,t)); x.restore(); bloom(.62); }
     const s = scroll(t); if (900-s > -420) badge(CX,900-s,118,31,0,1,1);
-    if (t < STOP+.1) for (const l of L) { const Y = l.y+off-s; if (Y < -60 || Y > H+60) continue; cap(l.s,l.size,l.w,l.x,Y,l.col,Math.min(sm((Y-50)/200),sm((H-70-Y)/200))*sm((t-ROLL-.05)/.9)); }
+    if (t < STOP+.1) for (const l of L) { const Y = l.y+off-s; if (Y < -60 || Y > H+60) continue; l.s && cap(l.s,l.size,l.w,l.x,Y,l.col,Math.min(sm((Y-50)/200),sm((H-70-Y)/200))*sm((t-ROLL-.05)/.9),l.ls,l.al); }
     { const Y = BY+off-s, r = cl((t-MID)/.42), sq = 1+.10*Math.exp(-Math.max(0,t-MID-.3)*9)*(t > MID+.3 ? 1 : 0); if (Y < H+420 && t < GO+.05) { badge(CX,Y,118*sq,31,r,1,1); cap(t < MID+.2 ? '11:59' : '12:00',60,500,CX,Y+220,GOLDT,sm((H-70-Y-220)/200)); } }
-    if (t > CARD) { const u = t-CARD, F = (a) => sm((u-a)/.6); x.save(); x.globalAlpha = F(0); const e = u-.1, k = lerp(.86,1,out(u/.7))*(1+(e > 0 ? .05*Math.exp(-e*5)*Math.sin(e*15) : 0)); mark(CX,730,720,1,k); x.restore(); x.shadowColor = 'rgba(0,0,0,.9)'; x.shadowBlur = 30; cap('Happy New Year',122,700,CX,1240,WHITE,F(.35)); cap('from all of us at My Grill Friend',44,500,CX,1326,GOLDT,F(.65)); cap('Open New Year’s Day, usual hours',38,500,CX,1424,WHITE,F(1)*.75); x.shadowBlur = 0; } }
+    if (t > CARD) { const u = t-CARD, F = (a) => sm((u-a)/.6); x.save(); x.globalAlpha = F(0); const e = u-.1, k = lerp(.86,1,out(u/.7))*(1+(e > 0 ? .05*Math.exp(-e*5)*Math.sin(e*15) : 0)); mark(CX,730,720,1,k); x.restore(); x.shadowColor = 'rgba(0,0,0,.9)'; x.shadowBlur = 30; cap('Happy New Year',152,600,CX,1250,WHITE,F(.35)); cap('from all of us at My Grill Friend',54,500,CX,1338,GOLDT,F(.65)); cap('Open New Year’s Day, usual hours',46,500,CX,1432,WHITE,F(1)*.75); x.shadowBlur = 0; } }
   window.CUES = { hit:[...hit], T1, CRED, MID, BACK, NOTE, DARK, CARD1, ROLL, STOP, GO, CARD, END, SKY }; window.FILM = 'film';
   const acc = document.createElement('canvas'); acc.width = W; acc.height = H; const ac = acc.getContext('2d');
   window.film = (t) => { x.setTransform(1,0,0,1,0,0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.shadowBlur = 0; x.shadowOffsetY = 0; x.filter = 'none'; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
