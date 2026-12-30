@@ -3,8 +3,8 @@ const { chromium } = require('playwright'), http = require('http'), fs = require
 const ROOT = path.resolve(__dirname, '../../..'), T = { '.html':'text/html', '.js':'text/javascript', '.webp':'image/webp', '.png':'image/png', '.woff2':'font/woff2' };
 (async () => {
   const srv = http.createServer((q, r) => { const f = path.join(ROOT, path.normalize(q.url)); if (!f.startsWith(ROOT) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': T[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r); }).listen(0, '127.0.0.1'); await new Promise((ok) => srv.once('listening', ok));
-  const open = async () => { const b = await chromium.launch(), p = await b.newPage(); p.on('pageerror', (e) => { console.error(e); process.exitCode = 1; }); await p.goto(`http://127.0.0.1:${srv.address().port}/promo/new-year-2027/source/credits.html`); await p.evaluate(() => ready); return [b, p]; };
-  const grab = async (p, t) => Buffer.from((await p.evaluate((t) => { credits(t); return document.getElementById('c').toDataURL('image/jpeg', .95); }, t)).split(',')[1], 'base64');
+  const open = async () => { const b = await chromium.launch(), p = await b.newPage(); p.on('pageerror', (e) => { console.error(e); process.exitCode = 1; }); await p.goto(`http://127.0.0.1:${srv.address().port}/promo/new-year-2027/source/${process.env.PAGE || 'credits'}.html`); await p.evaluate(() => ready); return [b, p]; };
+  const grab = async (p, t) => Buffer.from((await p.evaluate((t) => { window[window.FILM || 'credits'](t); return document.getElementById('c').toDataURL('image/jpeg', .95); }, t)).split(',')[1], 'base64');
   const [mode, a, ...rest] = process.argv.slice(2), [b, p] = await open(), cues = await p.evaluate(() => CUES);
   if (mode === 'cues') console.log(JSON.stringify(cues));
   if (mode === 'sheet') for (const t of rest) fs.writeFileSync(`${a}/${(+t).toFixed(2).padStart(6, '0')}.jpg`, await grab(p, +t));
