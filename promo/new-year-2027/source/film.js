@@ -48,18 +48,19 @@
   // ---- credits ----
   const L = []; let y = 0; const line = (s,o) => { y += o.g; L.push({ s, y, size:o.z || 46, w:o.w || 700, col:o.c || WHITE, al:o.al || 'center', x:o.x ?? CX, ls:o.ls || 0 }); };
   // One roll from start to finish: the red 31, the letter, the credits, and the 31 again.
-  const say = (gap,...l) => l.forEach((t,i) => line(t,{ g:i ? 98 : gap, z:84, w:600, c:GOLDT })), gold = (t,g) => line(t,{ g, z:84, w:600, c:GOLDT });
-  gold('To all our customers,',0); say(108,'it’s been a lovely year','serving you.');
-  say(180,'Some of you came','for the very first time.','Some of you','feel like family.');
-  say(180,'You waited','when we were busy.','You were kind','when we were tired.','And you came back.');
-  say(180,'Without you,','our restaurant','wouldn’t be open.');
-  say(180,'Every order, every smile,','every “see you next time”','kept us going.');
-  say(180,'Thank you','for being a part','of our journey.');
-  gold('With love,',180); say(108,'the whole team','at My Grill Friend');
+  const say = (gap,...l) => l.forEach((t,i) => line(t,{ g:i ? 98 : gap, z:78, w:600, c:GOLDT })), gold = (t,g) => line(t,{ g, z:78, w:600, c:GOLDT });
+  gold('To all our customers,',0);
+  say(190,'It’s been a lovely year','serving you.');
+  say(190,'Some of you were new.','Some of you are family now.');
+  say(190,'You came on your good days','and on your hard ones.');
+  say(190,'You waited when we were busy.','You smiled when we were tired.','And you always came back.');
+  say(190,'Without you, our restaurant','wouldn’t be open.','It’s that simple.');
+  say(190,'So from every one of us,','thank you for being','a part of our journey.');
+  gold('With love,',190); say(98,'your My Grill Friend team');
   // the cast list: small label on the left, CAPITALS on the right, one colour
-  const cred = (g,a,...b) => b.forEach((t,i) => { line(i ? '' : a,{ g:i ? 78 : g, z:54, w:600, c:GOLDT, al:'right', x:466 }); line(t.toUpperCase(),{ g:0, z:54, w:600, c:GOLDT, al:'left', x:502 }); });
-  const CY0 = y+330; cred(330,'Starring','Everyone who','walked through','our door'); cred(112,'Also starring','Your friends','and family'); cred(112,'Special thanks from','The front counter','The grill','All of our staff'); cred(112,'Made possible by','You');
-  const BY = y+640, V = 210, ROLL = CARD1, off = 1480, DIST = BY+off-900, TB = [0]; { let p = 0, i = 0; while (p < DIST-.4 && i < 12000) { p = Math.min(DIST,p+Math.min(V*smr((i/60+.12)/1.3),Math.max(12,Math.sqrt(2*230*Math.max(0,DIST-p))*.94))/60); TB.push(p); i++; } }
+  const cred = (g,a,...b) => b.forEach((t,i) => { line(i ? '' : a,{ g:i ? 74 : g, z:54, w:600, c:GOLDT, al:'right', x:432 }); line(t.toUpperCase(),{ g:0, z:54, w:600, c:GOLDT, al:'left', x:468 }); });
+  const CY0 = y+330; cred(330,'Special thanks to','Our team'); cred(108,'','All our friends','and family'); cred(108,'','And everyone who','supports us by','coming and ordering'); cred(150,'Made possible by','Each and every','one of you');
+  const BY = y+640, V = 180, ROLL = CARD1, off = 1480, DIST = BY+off-900, TB = [0]; { let p = 0, i = 0; while (p < DIST-.4 && i < 12000) { p = Math.min(DIST,p+Math.min(V*smr((i/60+.12)/1.3),Math.max(12,Math.sqrt(2*230*Math.max(0,DIST-p))*.94))/60); TB.push(p); i++; } }
   const STOP = ROLL+TB.length/60-.35, BACK = STOP, RUN0 = ROLL+TB.findIndex((p) => p > BY+off+285-1840)/60+.45, RUN1 = STOP+.1, MID = RUN1+1.8, GO = MID+.62, CARD = GO+3.7, END = CARD+4.4, CRED = ROLL+TB.findIndex((p) => p > CY0+off-1650)/60;
   // The clock under the 31: races from 1:00 to the last three seconds of the year, then counts them.
   const clock = (t) => { const u = cl((t-RUN0)/(RUN1-RUN0)); return t >= MID ? 43200 : t >= RUN1 ? 43197+Math.min(2,Math.floor((t-RUN1)/.6)) : Math.floor(lerp(3600,43197,race(u))); };
