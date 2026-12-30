@@ -19,7 +19,7 @@ put(fx,C['T1'],mallet(86,1),.3); put(fx,C['T1'],mallet(74,1),.25); put(fx,C['T1'
 for k,m in enumerate((38,50,57,62,66)): put(music,C['T1'],piano(m,3.4,.8),.2)
 for k,m in enumerate((81,86)): put(fx,C['NOTE']+.12+k*.11,mallet(m,1),.34,.1)
 put(fx,C['DARK']-.1,whoosh(1.7,120,3000,.75),.11); t=ts(2.4); put(fx,C['DARK']+.1,np.sin(2*np.pi*(70*t-10*t*t/2))*np.exp(-t*1.4)*np.minimum(1,t*4),.22)
-for i in range(26): put(fx,C['DARK']+.35+i*.045,mallet(86+[0,2,4,7,9,12][i%6],1),.035,np.sin(i*2.1)*.8)
+put(fx,C['DARK']+1.25,mallet(62,1),.16); put(fx,C['DARK']+1.25,mallet(74,1),.10)
 # credits: a proper cinema cue
 D,A,Bm,G,Em,As,DF,F_=(38,[62,66,69,74]),(37,[61,64,69,73]),(35,[59,62,66,71]),(31,[59,62,67,71]),(40,[59,64,67,71]),(33,[61,64,69,73]),(42,[57,62,66,74]),(29,[60,65,69,72])
 K0=C['CARD1']; NB=2*round((C['STOP']-K0)/5.2); B=(C['STOP']-K0)/NB; loop=[D,G,Bm,A,G,DF,Em,As,G,As]
@@ -47,6 +47,10 @@ for k in range(8): put(music,C['STOP']-.8+k*.1,timp(45,.25+.09*k),.22)
 S0=C['STOP']; F1=C['GO']+C['SKY'][0][0]
 for m in (38,50,57,62,66,69,74,78): put(music,S0-.03,strings(m,F1-S0+.25,.05),.030); put(music,S0,horn(m if m<67 else m-12,F1-S0+.1,.04),.016)
 put(music,S0,timp(38,1),.5); put(fx,F1-.62,whoosh(.62,900,6000,.9),.05)
+# the last seconds of the year: a clock, then a bell as 31 turns to 1
+def bell(m,v=1): t=ts(4); h=hz(m); return sum(a*np.sin(2*np.pi*h*p*t)*np.exp(-t*k) for p,a,k in ((.5,.5,.9),(1,1,1.1),(1.19,.5,1.6),(1.5,.35,2.0),(2,.6,2.2),(2.74,.3,3.4),(3.76,.18,5)))*np.minimum(1,t*600)*v
+for i in range(4): put(fx,C['MID']-1.6+i*.4,mallet(96 if i%2 else 93,1),.26); put(fx,C['MID']-1.6+i*.4,timp(38,.5),.10)
+put(fx,C['MID']+.05,bell(74),.30); put(fx,C['MID']+.05,bell(62),.20)
 K=C['CARD']; q=(K-F1)/2
 orch(F1,q,D,1.35,[(0,81,.5),(.5,78,.5)]); orch(F1+q,q,G,1.35,[(0,79,.5),(.5,83,.5)]); orch(K,1.5,D,1.45,[(0,86,1)]); orch(K+1.5,1.1,G,1.05,[(0,83,.6),(.6,81,.4)],False); orch(K+2.6,T-K-2.6,D,.9,[(0,78,1)],True,4)
 L=int(R*2.8); e=np.exp(-np.linspace(0,6.5,L)); ir=[f(g.normal(0,1,L)*e,220,4500) for _ in (0,1)]
@@ -57,5 +61,5 @@ for at,X,Y,Rr,k_ in C['SKY']:
 rm=lambda x:np.sqrt((x**2).mean()); i=int(F1*R)
 music*=.15/rm(music[i:]); boom*=.075/rm(boom[i:]); fx*=.05/rm(fx[:int(5*R)])
 x=music+boom+fx; k=int(R*1.3); x[-k:]*=(np.linspace(1,0,k)**1.3)[:,None]; x[:240]*=np.linspace(0,1,240)[:,None]; x=np.tanh(x*1.2); x*=.87/np.abs(x).max()
-for a,b in ((0,5),(5,8),(8,20),(20,30),(32,39)): print(a,b,'%.1f dB'%(20*np.log10(rm(x[a*R:b*R]))))
+for a,b in ((0,5),(5,8),(9,33),(int(C['CRED'])+1,int(C['STOP'])),(int(C['BACK']),int(C['MID'])+1),(int(C['GO'])+1,int(T)-1)): print(a,b,'%.1f dB'%(20*np.log10(rm(x[a*R:b*R]))))
 w=wave.open(sys.argv[2],'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(R); w.writeframes((x*32767).astype('<i2').tobytes())
