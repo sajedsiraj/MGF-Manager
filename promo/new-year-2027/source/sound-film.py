@@ -49,7 +49,11 @@ for m in (38,50,57,62,66,69,74,78): put(music,S0-.03,strings(m,F1-S0+.25,.05),.0
 put(music,S0,timp(38,1),.5); put(fx,F1-.62,whoosh(.62,900,6000,.9),.05)
 # the last seconds of the year: a clock, then a bell as 31 turns to 1
 def bell(m,v=1): t=ts(4); h=hz(m); return sum(a*np.sin(2*np.pi*h*p*t)*np.exp(-t*k) for p,a,k in ((.5,.5,.9),(1,1,1.1),(1.19,.5,1.6),(1.5,.35,2.0),(2,.6,2.2),(2.74,.3,3.4),(3.76,.18,5)))*np.minimum(1,t*600)*v
-for i in range(4): put(fx,C['MID']-1.6+i*.4,mallet(96 if i%2 else 93,1),.26); put(fx,C['MID']-1.6+i*.4,timp(38,.5),.10)
+a_=.16; k1=1/((1-a_)**3+.5*a_*3*(1-a_)**2); k0=3*(1-a_)**2*k1; pt=-1; ph=0  # the clock racing, then three clear ticks
+for u in np.linspace(0,1,900):
+    m=(.5*u*u/a_*k0 if u<a_ else 1-(1-u)**3*k1)*660; at=C['RUN0']+u*(C['RUN1']-C['RUN0'])
+    if int(m/8)!=ph and at-pt>.05: ph=int(m/8); pt=at; put(fx,at,mallet(88+int(ph%2)*3,1),.05+.06*u,.25*(-1)**ph)
+for i in range(3): put(fx,C['RUN1']+i*.6,mallet((86,86,86)[i],1),.34); put(fx,C['RUN1']+i*.6,mallet(98,1),.16); put(fx,C['RUN1']+i*.6,timp(38,.8),.16+.05*i)
 put(fx,C['MID']+.05,bell(74),.30); put(fx,C['MID']+.05,bell(62),.20)
 K=C['CARD']; q=(K-F1)/2
 orch(F1,q,D,1.35,[(0,81,.5),(.5,78,.5)]); orch(F1+q,q,G,1.35,[(0,79,.5),(.5,83,.5)]); orch(K,1.5,D,1.45,[(0,86,1)]); orch(K+1.5,1.1,G,1.05,[(0,83,.6),(.6,81,.4)],False); orch(K+2.6,T-K-2.6,D,.9,[(0,78,1)],True,4)

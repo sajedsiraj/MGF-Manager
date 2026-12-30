@@ -23,7 +23,7 @@
   function chrome(a) { if (a <= 0) return; const k = (v) => `rgba(0,0,0,${v*a})`; x.lineCap = 'round'; x.lineJoin = 'round'; x.textAlign = 'left';
     for (const [y0,y1,dir] of [[0,120,1],[1700,1920,-1]]) { const g = x.createLinearGradient(0,y0,0,y1); g.addColorStop(dir > 0 ? .55 : .5,`rgba(255,255,255,${.96*a})`); g.addColorStop(dir > 0 ? 1 : 0,'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0,y0,W,y1-y0); }
     x.fillStyle = k(.38); x.font = '700 82px Inter'; x.fillText('2027',52,1836); x.fillStyle = k(.12); x.fillRect(55,1858,W-110,2);
-    x.fillStyle = k(1); x.font = '600 40px Inter'; x.fillText('11:59',122,78);
+    x.fillStyle = k(1); x.font = '600 40px Inter'; x.fillText('1:00',122,78);
     [14,20,27,34].forEach((h,i) => { x.fillStyle = k(1); x.beginPath(); x.roundRect(772+i*14,78-h,10,h,3); x.fill(); }); x.strokeStyle = k(1); x.lineWidth = 6.5; [[31,0],[19.5,0]].forEach(([r]) => { x.beginPath(); x.arc(866,81,r,-Math.PI*.77,-Math.PI*.23); x.stroke(); }); x.beginPath(); x.arc(866,75,6,0,TAU); x.fill();
     x.fillStyle = k(1); x.beginPath(); x.roundRect(912,44,68,36,12); x.fill(); x.fillStyle = `rgba(255,255,255,${a})`; x.font = '700 28px Inter'; x.textAlign = 'center'; x.fillText('80',946,72);
     pill(776,124,250,106,a); x.strokeStyle = k(1); x.lineWidth = 5; x.beginPath(); x.arc(832,173,18,0,TAU); x.moveTo(845,187); x.lineTo(859,201); x.moveTo(951,177); x.lineTo(991,177); x.moveTo(971,157); x.lineTo(971,197); x.stroke();
@@ -60,7 +60,12 @@
   const cred = (g,a,...b) => b.forEach((t,i) => { line(i ? '' : a,{ g:i ? 78 : g, z:54, w:600, c:GOLDT, al:'right', x:466 }); line(t.toUpperCase(),{ g:0, z:54, w:600, c:GOLDT, al:'left', x:502 }); });
   const CY0 = y+330; cred(330,'Starring','Everyone who','walked through','our door'); cred(112,'Also starring','Your friends','and family'); cred(112,'Special thanks from','The front counter','The grill','All of our staff'); cred(112,'Made possible by','You');
   const BY = y+640, V = 210, ROLL = CARD1, off = 1480, DIST = BY+off-900, TB = [0]; { let p = 0, i = 0; while (p < DIST-.4 && i < 12000) { p = Math.min(DIST,p+Math.min(V*smr((i/60+.12)/1.3),Math.max(12,Math.sqrt(2*230*Math.max(0,DIST-p))*.94))/60); TB.push(p); i++; } }
-  const STOP = ROLL+TB.length/60-.35, BACK = STOP, MID = STOP+1.35, GO = MID+.62, CARD = GO+3.7, END = CARD+4.4, CRED = ROLL+TB.findIndex((p) => p > CY0+off-1650)/60;
+  const STOP = ROLL+TB.length/60-.35, BACK = STOP, RUN0 = ROLL+TB.findIndex((p) => p > BY+off+285-1840)/60+.45, RUN1 = STOP+.1, MID = RUN1+1.8, GO = MID+.62, CARD = GO+3.7, END = CARD+4.4, CRED = ROLL+TB.findIndex((p) => p > CY0+off-1650)/60;
+  // The clock under the 31: races from 1:00 to the last three seconds of the year, then counts them.
+  const clock = (t) => { const u = cl((t-RUN0)/(RUN1-RUN0)); return t >= MID ? 43200 : t >= RUN1 ? 43197+Math.min(2,Math.floor((t-RUN1)/.6)) : Math.floor(lerp(3600,43197,race(u))); };
+  const race = (u) => { const a = .16; return u < a ? .5*u*u/a*K0 : 1-(1-u)**3*K1; };
+  const K1 = 1/((1-.16)**3+.5*.16*3*(1-.16)**2), K0 = 3*(1-.16)**2*K1;
+  function time(t,Y,z,a) { const n = clock(t), h = Math.floor(n/3600), p = (v) => String(v).padStart(2,'0'), T = n >= 43200 ? '12:00' : `${h}:${p(Math.floor(n/60)%60)}:${p(n%60)}`, w = [...T].map((c) => z*(c === ':' ? .27 : .5)); let X = CX-w.reduce((q,v) => q+v,0)/2; [...T].forEach((c,i) => { cap(c,z,600,X+w[i]/2,Y,GOLDT,a); X += w[i]; }); }
   const scroll = (t) => { const f = Math.max(0,(t-ROLL)*60), k = Math.floor(f); return k >= TB.length-1 ? DIST : lerp(TB[k],TB[k+1],f-k); };
   const cap = (s,z,w,X,Y,col,a,ls = 0,al = 'center') => { x.font = `${w} ${z}px Cred`; x.letterSpacing = ls+'px'; x.textAlign = al; x.fillStyle = rgb(col,a); x.fillText(s,X+(al === 'center' ? ls/2 : 0),Y); x.letterSpacing = '0px'; };
   // ---- fireworks: sparks on a sphere, lit heads, glitter ----
@@ -75,9 +80,9 @@
   function credits(t) { space(t); if (t > GO-.01) { x.save(); x.globalCompositeOperation = 'lighter'; SKY.forEach((b,i) => shellB(b,i,t)); x.restore(); bloom(.62); }
     const s = scroll(t); if (900-s > -420) badge(CX,900-s,118,31,0,1,1);
     if (t < STOP+.1) for (const l of L) { const Y = l.y+off-s; if (Y < -60 || Y > H+60) continue; l.s && cap(l.s,l.size,l.w,l.x,Y,l.col,Math.min(sm((Y-50)/200),sm((H-70-Y)/200))*sm((t-ROLL-.05)/.9),l.ls,l.al); }
-    { const Y = BY+off-s, r = cl((t-MID)/.42), sq = 1+.10*Math.exp(-Math.max(0,t-MID-.3)*9)*(t > MID+.3 ? 1 : 0); if (Y < H+420 && t < GO+.05) { badge(CX,Y,118*sq,31,r,1,1); cap(t < MID+.2 ? '11:59' : '12:00',60,500,CX,Y+220,GOLDT,sm((H-70-Y-220)/200)); } }
+    { const Y = BY+off-s, r = cl((t-MID)/.42), sq = 1+.10*Math.exp(-Math.max(0,t-MID-.3)*9)*(t > MID+.3 ? 1 : 0); if (Y < H+420 && t < GO+.05) { badge(CX,Y,118*sq,31,r,1,1); const pop = Math.exp(-Math.max(0,(t-RUN1)%.6)*9)*(t > RUN1 && t < MID ? 1 : 0)+Math.exp(-Math.max(0,t-MID)*6)*(t >= MID ? 1.6 : 0); time(t,Y+285,116*(1+.05*pop),sm((H-70-Y-285)/160)); } }
     if (t > CARD) { const u = t-CARD, F = (a) => sm((u-a)/.6); x.save(); x.globalAlpha = F(0); const e = u-.1, k = lerp(.86,1,out(u/.7))*(1+(e > 0 ? .05*Math.exp(-e*5)*Math.sin(e*15) : 0)); mark(CX,730,720,1,k); x.restore(); x.shadowColor = 'rgba(0,0,0,.9)'; x.shadowBlur = 30; cap('Happy New Year',152,600,CX,1250,WHITE,F(.35)); cap('from all of us at My Grill Friend',54,500,CX,1338,GOLDT,F(.65)); cap('Open New Year’s Day, usual hours',46,500,CX,1432,WHITE,F(1)*.75); x.shadowBlur = 0; } }
-  window.CUES = { hit:[...hit], T1, CRED, MID, BACK, NOTE, DARK, CARD1, ROLL, STOP, GO, CARD, END, SKY }; window.FILM = 'film';
+  window.CUES = { hit:[...hit], T1, CRED, MID, BACK, RUN0, RUN1, NOTE, DARK, CARD1, ROLL, STOP, GO, CARD, END, SKY }; window.FILM = 'film';
   const acc = document.createElement('canvas'); acc.width = W; acc.height = H; const ac = acc.getContext('2d');
   window.film = (t) => { x.setTransform(1,0,0,1,0,0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.shadowBlur = 0; x.shadowOffsetY = 0; x.filter = 'none'; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
     if (t >= CARD1) return credits(t); const dk = (q) => smr((q-DARK)/.75); if (t > T0+.4 && t < T1) { const K = 8; for (let k = 0; k < K; k++) { const q = t+(k/K-.4)/60*.8; calendar(q,0); ac.globalAlpha = 1/(k+1); ac.drawImage(c,0,0); } x.drawImage(acc,0,0); } else calendar(t,dk(t)); };
