@@ -55,7 +55,10 @@ for u in np.linspace(0,1,900):
     if int(m/8)!=ph and at-pt>.05: ph=int(m/8); pt=at; put(fx,at,mallet(88+int(ph%2)*3,1),.05+.06*u,.25*(-1)**ph)
 for i in range(3): put(fx,C['RUN1']+i*.6,mallet((86,86,86)[i],1),.34); put(fx,C['RUN1']+i*.6,mallet(98,1),.16); put(fx,C['RUN1']+i*.6,timp(38,.8),.16+.05*i)
 put(fx,C['MID']+.05,bell(74),.30); put(fx,C['MID']+.05,bell(62),.20)
-K=C['CARD']; q=(K-F1)/2
+for b_ in (0,1.7,3.4):  # the logo's heartbeat
+    for d_,v_ in ((0,1),(.40,.6)): put(fx,C['WROTE']+b_+d_,timp(33,v_),.42 if b_==0 else .16)
+wd=C['WROTE']-C['CARD']; put(fx,C['CARD'],f(g.normal(0,1,int(R*wd))*(g.random(int(R*wd))>.985)*4,2500,9500)*np.hanning(int(R*wd))**.4,.10); put(fx,C['CARD'],whoosh(wd,1500,7000,.92),.035)
+K=C['WROTE']; q=(K-F1)/2
 orch(F1,q,D,1.35,[(0,81,.5),(.5,78,.5)]); orch(F1+q,q,G,1.35,[(0,79,.5),(.5,83,.5)]); orch(K,1.5,D,1.45,[(0,86,1)]); orch(K+1.5,1.1,G,1.05,[(0,83,.6),(.6,81,.4)],False); orch(K+2.6,T-K-2.6,D,.9,[(0,78,1)],True,4)
 L=int(R*2.8); e=np.exp(-np.linspace(0,6.5,L)); ir=[f(g.normal(0,1,L)*e,220,4500) for _ in (0,1)]
 music+=.40*np.stack([fftconvolve(music[:,j],ir[j])[:n]/np.sqrt((ir[j]**2).sum()) for j in (0,1)],1); fx+=.22*np.stack([fftconvolve(fx[:,j],ir[j])[:n]/np.sqrt((ir[j]**2).sum()) for j in (0,1)],1)
