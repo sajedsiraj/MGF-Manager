@@ -7,7 +7,7 @@
   // ---- days laid out as a year ----
   const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], DAYS = [], MC = [];
   for (let m = 0; m < 12; m++) { const X = 55+(m%3)*335, Y = 412+Math.floor(m/3)*337, first = (new Date(Date.UTC(2026,m,1)).getUTCDay()+6)%7, len = new Date(Date.UTC(2026,m+1,0)).getUTCDate(); MC.push([X+148,Y+140,X,Y]); for (let d = 1; d <= len; d++) { const k = first+d-1; DAYS.push({ x:X+17+(k%7)*43.6, y:Y+62+Math.floor(k/7)*42, d, m }); } }
-  const N = DAYS.length-1, T0 = .55, T1 = 4.9, NOTE = 5.05, DARK = 6.75, CARD1 = 8.25;
+  const N = DAYS.length-1, T0 = .55, T1 = 4.9, NOTE = 5.05, DARK = 6.4, CARD1 = 7.75;
   // speed through the year, eased at both ends, tabulated so every frame agrees
   const SP = 2400, tab = new Float64Array(SP+1), hit = new Float64Array(N+1).fill(T1); { const bell = (u) => smr((u-.02)/.60)*smr((1-u)/.24), slow = (u) => 3.2*(1-smr((u-.05)/.4))+2.2*sm((u-.86)/.1); let A = 0, B = 0; for (let i = 0; i < SP; i++) { const u = (i+.5)/SP; A += bell(u); B += slow(u); } const dt = (T1-T0)/SP, k = (N-B*dt)/(A*dt); for (let i = 0; i < SP; i++) { const u = (i+.5)/SP; tab[i+1] = tab[i]+(bell(u)*k+slow(u))*dt; } let j = 0; for (let i = 0; i <= SP; i++) while (j <= N && tab[i] >= j-1e-6) hit[j++] = T0+(T1-T0)*i/SP; }
   const at = (t) => { const u = cl((t-T0)/(T1-T0))*SP, i = Math.min(SP-1,Math.floor(u)); return Math.min(N,lerp(tab[i],tab[i+1],u-i)); };
@@ -50,18 +50,16 @@
   // One roll from start to finish: the red 31, the letter, the credits, and the 31 again.
   const say = (gap,...l) => l.forEach((t,i) => line(t,{ g:i ? 100 : gap, z:78, w:600 })), gold = (t,g) => line(t,{ g, z:54, w:500, c:GOLDT });
   gold('To all our customers,',0); say(108,'it’s been a lovely year','serving you.');
-  say(215,'Some of you came','for the very first time.','Some of you','feel like family.');
-  say(215,'You brought your friends,','your kids','and your long days.');
-  say(215,'You waited','when we were busy.','You were kind','when we were tired.');
-  say(215,'And you came back.');
-  say(215,'Without you,','our restaurant','wouldn’t be open.');
-  say(215,'Every order, every smile,','every “see you next time”','kept us going.');
-  say(215,'Thank you','for being a part','of our journey.');
-  gold('With love,',215); say(108,'the whole team','at My Grill Friend');
+  say(180,'Some of you came','for the very first time.','Some of you','feel like family.');
+  say(180,'You waited','when we were busy.','You were kind','when we were tired.','And you came back.');
+  say(180,'Without you,','our restaurant','wouldn’t be open.');
+  say(180,'Every order, every smile,','every “see you next time”','kept us going.');
+  say(180,'Thank you','for being a part','of our journey.');
+  gold('With love,',180); say(108,'the whole team','at My Grill Friend');
   const cred = (g,a,...b) => { gold(a,g); b.forEach((t,i) => line(t,{ g:i ? 88 : 98, z:72, w:600 })); };
-  const CY0 = y+430; cred(430,'Starring','Everyone who walked','through our door'); cred(240,'Also starring','Your friends and family'); cred(240,'Special thanks from','The front counter'); line('The grill',{ g:128, z:72, w:600 }); line('All of our staff',{ g:128, z:72, w:600 }); line('at My Grill Friend',{ g:88, z:72, w:600 }); cred(240,'Made possible by','You');
-  const BY = y+760, V = 180, ROLL = CARD1, off = 1480, DIST = BY+off-900, TB = [0]; { let p = 0, i = 0; while (p < DIST-.4 && i < 12000) { p = Math.min(DIST,p+Math.min(V*smr((i/60+.12)/1.3),Math.max(12,Math.sqrt(2*230*Math.max(0,DIST-p))*.94))/60); TB.push(p); i++; } }
-  const STOP = ROLL+TB.length/60-.35, BACK = STOP, MID = STOP+1.7, GO = MID+.62, CARD = GO+3.7, END = CARD+4.4, CRED = ROLL+TB.findIndex((p) => p > CY0+off-1650)/60;
+  const CY0 = y+310; cred(310,'Starring','Everyone who walked','through our door'); cred(210,'Special thanks from','The front counter'); line('The grill',{ g:128, z:72, w:600 }); line('All of our staff',{ g:128, z:72, w:600 }); line('at My Grill Friend',{ g:88, z:72, w:600 }); cred(210,'Made possible by','You');
+  const BY = y+640, V = 210, ROLL = CARD1, off = 1480, DIST = BY+off-900, TB = [0]; { let p = 0, i = 0; while (p < DIST-.4 && i < 12000) { p = Math.min(DIST,p+Math.min(V*smr((i/60+.12)/1.3),Math.max(12,Math.sqrt(2*230*Math.max(0,DIST-p))*.94))/60); TB.push(p); i++; } }
+  const STOP = ROLL+TB.length/60-.35, BACK = STOP, MID = STOP+1.35, GO = MID+.62, CARD = GO+3.7, END = CARD+4.4, CRED = ROLL+TB.findIndex((p) => p > CY0+off-1650)/60;
   const scroll = (t) => { const f = Math.max(0,(t-ROLL)*60), k = Math.floor(f); return k >= TB.length-1 ? DIST : lerp(TB[k],TB[k+1],f-k); };
   const cap = (s,z,w,X,Y,col,a,ls = 0,al = 'center') => { x.font = `${w} ${z}px Cred`; x.letterSpacing = ls+'px'; x.textAlign = al; x.fillStyle = rgb(col,a); x.fillText(s,X+(al === 'center' ? ls/2 : 0),Y); x.letterSpacing = '0px'; };
   // ---- fireworks: sparks on a sphere, lit heads, glitter ----

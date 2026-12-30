@@ -61,5 +61,5 @@ for at,X,Y,Rr,k_ in C['SKY']:
 rm=lambda x:np.sqrt((x**2).mean()); i=int(F1*R)
 music*=.15/rm(music[i:]); boom*=.075/rm(boom[i:]); fx*=.05/rm(fx[:int(5*R)])
 x=music+boom+fx; k=int(R*1.3); x[-k:]*=(np.linspace(1,0,k)**1.3)[:,None]; x[:240]*=np.linspace(0,1,240)[:,None]; x=np.tanh(x*1.2); x*=.87/np.abs(x).max()
-for a,b in ((0,5),(5,8),(9,33),(int(C['CRED'])+1,int(C['STOP'])),(int(C['BACK']),int(C['MID'])+1),(int(C['GO'])+1,int(T)-1)): print(a,b,'%.1f dB'%(20*np.log10(rm(x[a*R:b*R]))))
+for a,b in ((0,5),(5,8),(8,int(C["CRED"])),(int(C['CRED'])+1,int(C['STOP'])),(int(C['BACK']),int(C['MID'])+1),(int(C['GO'])+1,int(T)-1)): print(a,b,'%.1f dB'%(20*np.log10(rm(x[a*R:b*R]))))
 w=wave.open(sys.argv[2],'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(R); w.writeframes((x*32767).astype('<i2').tobytes())
