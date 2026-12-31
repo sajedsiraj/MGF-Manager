@@ -1,0 +1,106 @@
+/* ---------- Colours: the logo's red and gold on black, seen through frosted glass ---------- */
+/* Panels are see-through with a lit edge. Only things that float over the page (bars, sheets, messages)
+   really blur what's behind them: the glow behind the panels is already soft, so blurring it would only slow phones down. */
+:root {
+  color-scheme: dark;
+  --bg: #0B0706; --thumb: rgba(255,240,222,.2); --solid: #221814;
+  --card: linear-gradient(168deg, rgba(255,236,214,.125), rgba(255,236,214,.06) 55%, rgba(255,236,214,.075));
+  --raised: rgba(255,236,214,.1); --sheet: rgba(30,20,16,.66); --cap: #1D1310;
+  --ink: #FFFAF2; --ink2: #CBBFB1; --ink3: #9A8D80; --hint: #B0A395;
+  --sep: rgba(255,232,206,.13); --fill: rgba(255,236,214,.1); --fill2: rgba(255,236,214,.2);
+  --tint: #FFBE45; --tint-fill: #D41A10; --tint-soft: rgba(255,186,60,.16);
+  --dine: #E8362A; --deliv: #E9A924; --sand: #F3DDB0; --ghost: #6B5A4D; --grey: #9A8B7D;
+  --up: #54D982; --down: #FF8B7E;
+  --glass: rgba(34,23,18,.56); --glass-line: rgba(255,226,190,.2);
+  --edge: inset 0 1px 0 rgba(255,244,230,.2), inset 0 0 0 .5px rgba(255,232,206,.13);
+  --lift: 0 12px 32px -10px rgba(0,0,0,.5);
+  --shadow: 0 14px 40px rgba(0,0,0,.5);
+  --blur: blur(24px);
+  --glow:
+    radial-gradient(75% 42% at 4% 2%, rgba(206,30,18,.5), transparent 72%),
+    radial-gradient(70% 40% at 104% 30%, rgba(214,132,20,.32), transparent 72%),
+    radial-gradient(85% 44% at -8% 72%, rgba(150,60,14,.34), transparent 72%),
+    radial-gradient(80% 42% at 92% 104%, rgba(190,24,16,.46), transparent 72%);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F8EFE0; --thumb: rgba(255,255,255,.95); --solid: #FFFBF4;
+  --card: linear-gradient(168deg, rgba(255,255,255,.82), rgba(255,255,255,.6));
+  --raised: rgba(255,255,255,.72); --sheet: rgba(253,247,238,.8); --cap: #FAF1E5;
+  --ink: #17100C; --ink2: #5F5248; --ink3: #8E8072; --hint: #6A5C50;
+  --sep: rgba(90,50,20,.14); --fill: rgba(130,80,30,.1); --fill2: rgba(130,80,30,.2);
+  --tint: #A8120B; --tint-fill: #C8140C; --tint-soft: rgba(200,20,12,.1);
+  --dine: #C8140C; --deliv: #E59A00; --sand: #8A7663; --ghost: #CDBDA8; --grey: #A3978A;
+  --up: #14703A; --down: #B0120B;
+  --glass: rgba(255,250,242,.6); --glass-line: rgba(255,255,255,.9);
+  --edge: inset 0 1px 0 #fff, inset 0 0 0 .5px rgba(255,255,255,.9);
+  --lift: 0 10px 30px -10px rgba(110,50,10,.2), 0 0 0 .5px rgba(110,60,20,.09);
+  --shadow: 0 14px 40px rgba(90,40,0,.22);
+  --glow:
+    radial-gradient(75% 42% at 4% 2%, rgba(236,72,50,.3), transparent 72%),
+    radial-gradient(70% 40% at 104% 30%, rgba(255,176,40,.42), transparent 72%),
+    radial-gradient(85% 44% at -8% 72%, rgba(255,160,70,.3), transparent 72%),
+    radial-gradient(80% 42% at 92% 104%, rgba(232,60,40,.26), transparent 72%);
+}
+
+/* ---------- The glow ---------- */
+body { background: none; }
+body::before { content: ""; position: fixed; inset: 0; height: 100lvh; z-index: -1; background: var(--glow), var(--bg); pointer-events: none; }
+
+/* ---------- Panels ---------- */
+.card, .list, .banner, .shopgrid button, .join .tip, .round, .search, .names button, .code, .pad button { box-shadow: var(--edge), var(--lift); }
+.search, .round, .names button, .code, .pad button { box-shadow: var(--edge); }
+.sheet .list, .sheet .card { background: var(--raised); box-shadow: var(--edge); }
+.round, .banner { background: var(--card); }
+.cal, .lows button, .chips button, .levels button, .denom input, .pillval, .person { box-shadow: inset 0 .5px 0 var(--glass-line); }
+.cal.clearbg { box-shadow: none; }
+.cal svg.i { color: var(--tint); }
+.avatar { background: #0B0706; box-shadow: 0 0 0 1.5px #E0A32A, 0 6px 20px -4px rgba(0,0,0,.5); }
+
+/* ---------- Buttons ---------- */
+.btn { box-shadow: inset 0 .5px 0 rgba(255,220,160,.35), inset 0 0 0 .5px rgba(255,200,110,.16); }
+.btn.fill, .sheet .shead button.go, .chips button[aria-pressed="true"], .lows button[aria-pressed="true"], .names button[aria-pressed="true"], .levels button.out[aria-pressed="true"] { background: linear-gradient(#DE2C20, #C4150C); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.32), inset 0 0 0 .5px rgba(255,255,255,.12); }
+.btn.fill:not(:disabled) { box-shadow: inset 0 1px 0 rgba(255,255,255,.32), inset 0 0 0 .5px rgba(255,255,255,.12), 0 10px 26px -8px rgba(224,36,22,.6); }
+.sheet .shead button:not(.go), .ask .btn:not(.fill) { box-shadow: var(--edge); }
+.seg { box-shadow: inset 0 .5px 2px rgba(0,0,0,.16); }
+.seg i { box-shadow: var(--edge), 0 2px 8px rgba(0,0,0,.2); }
+
+/* ---------- What floats: real frosted glass ---------- */
+#tabs, #bar { background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+#tabs { box-shadow: var(--shadow), var(--edge); }
+#bar { border-bottom-color: var(--sep); }
+@media (display-mode: standalone) {
+  :root:not([data-theme="light"]) #statusbar { background: linear-gradient(rgba(11,7,6,.7), rgba(11,7,6,.25)); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+}
+.sheet, .ask { background: var(--sheet); -webkit-backdrop-filter: blur(36px); backdrop-filter: blur(36px); }
+.sheet { box-shadow: inset 0 1px 0 var(--glass-line), 0 -10px 50px rgba(0,0,0,.35); }
+.ask { box-shadow: var(--shadow), var(--edge); }
+dialog::backdrop { background: rgba(0,0,0,.38); }
+:root[data-theme="light"] dialog::backdrop { background: rgba(70,35,10,.26); }
+.tip { background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--shadow), var(--edge); }
+#toast { background: rgba(255,250,242,.9); color: #17100C; -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: var(--shadow); }
+:root[data-theme="light"] #toast { background: rgba(28,18,14,.88); color: #FFFAF2; }
+/* These sit on the page until something scrolls under them, so they have a blur and no colour of their own. */
+/* The total has to stay readable over the notes being counted, so the top of that sheet is solid and fades out below. */
+.sheet:has(.amt) .shead { background: var(--cap); }
+.sheet .amt { margin: -10px -16px -18px; padding: 8px 0 20px; background: linear-gradient(var(--cap) 80%, transparent); }
+.ro th:first-child, .ro td:first-child { background: none; -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); }
+.sticky > .sec > header { background: none; -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); }
+
+@media (min-width: 900px) {
+  #tabs { background: var(--card); -webkit-backdrop-filter: none; backdrop-filter: none; left: 14px; top: 14px; bottom: 14px; width: 248px; border-radius: 28px; box-shadow: var(--edge), var(--lift); }
+  body.few3 #tabs { width: 248px; }
+  #main { margin-left: 266px; } #bar { left: 266px; }
+  .sheet { box-shadow: var(--shadow), var(--edge); }
+}
+/* Phones set to "Reduce Transparency", and browsers that can't blur, get solid panels. */
+@media (prefers-reduced-transparency: reduce) {
+  :root, :root[data-theme="light"] { --glass: var(--solid); --sheet: var(--solid); --glow: linear-gradient(transparent, transparent); }
+  .sticky > .sec > header { background: var(--bg); }
+  .ro th:first-child, .ro td:first-child, .tip { background: var(--solid); }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root, :root[data-theme="light"] { --glass: var(--solid); --sheet: var(--solid); }
+  .sticky > .sec > header { background: var(--bg); }
+  .ro th:first-child, .ro td:first-child { background: var(--solid); }
+}

@@ -1,16 +1,3 @@
-/* ---------- Colours: the logo's red and gold on black ---------- */
-:root {
-  color-scheme: dark;
-  --bg: #0B0807; --card: #1B1512; --thumb: #493B2F; --sheet: #1B1512; --raised: #2B221C;
-  --ink: #FFFAF2; --ink2: #B5A899; --ink3: #7D7165; --hint: #9C8F82;
-  --sep: rgba(226,190,140,.17); --fill: rgba(226,190,140,.12); --fill2: rgba(226,190,140,.22);
-  --tint: #F5B02E; --tint-fill: #D41A10; --tint-soft: rgba(245,176,46,.15);
-  --dine: #DE2A1E; --deliv: #DFA01E; --sand: #F3DDB0; --ghost: #57493D; --grey: #857769;
-  --up: #45C972; --down: #FF6F61;
-  --glass: rgba(34,26,21,.8); --glass-line: rgba(245,190,90,.16);
-  --shadow: 0 8px 30px rgba(0,0,0,.55);
-}
-
 :root {
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI", Roboto, sans-serif;
   --round: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", sans-serif;
@@ -312,7 +299,6 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   #toast { left: calc(50% + 128px); bottom: 30px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after, *::backdrop { animation-duration: .01ms !important; animation-delay: 0s !important; transition-duration: .01ms !important; } }
-@media (prefers-reduced-transparency: reduce) { :root { --glass: var(--card); } }
 @media (prefers-contrast: more) { :root { --ink2: var(--ink); --sep: var(--ink2); } }
 @media (max-width: 350px) { .stats .val { font-size: 15px; } .stats .lbl, .btn { white-space: nowrap; } .btn { font-size: 15px; padding-left: 6px; padding-right: 6px; min-width: 0; } .stats > * { padding: 0 7px; }  .stats > :first-child { padding-left: 0; } .fig .cap { font-size: 14px; } .stats.tight .val { font-size: 13px; } }
 
