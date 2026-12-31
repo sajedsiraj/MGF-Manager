@@ -45,15 +45,20 @@ void main() {
   const greet = (text) => { const p = el && el.querySelector('.hello'); if (p && text) { p.textContent = text; p.classList.add('on'); } };
   // Still waiting on the server: the heart keeps beating, slowly.
   const wait = (mine, ms) => { if (!calm) setTimeout(() => { if (el === mine) mine.classList.add('wait'); }, ms); };
+  // Reading the app's code would make the drawing stutter, so that's let through first. It never waits long.
+  const ready = () => new Promise((ok) => { if (document.readyState !== 'loading') return ok(); setTimeout(ok, 450); document.addEventListener('DOMContentLoaded', () => requestAnimationFrame(ok), { once: true }); });
   const BEAT = .92, END = 1.42, FLY = 560;
   // Plays it from the start. `over` settles when it has finished, or as soon as someone taps.
   function play(hello) {
     const { beat } = build(hello, calm), mine = el; let ended = false, raf = 0, b = null, cv = null;
-    over = new Promise((ok) => { finish = () => { if (ended) return; ended = true; clearTimeout(limit); cancelAnimationFrame(raf); mine.classList.add('drawn', 'named'); if (cv) { cv.remove(); b.free(); } wait(mine, 700); ok(); }; }); const limit = setTimeout(() => finish(), 4500);
+    over = new Promise((ok) => { finish = () => { if (ended) return; ended = true; clearTimeout(limit); cancelAnimationFrame(raf); mine.classList.add('drawn', 'named'); swap(); wait(mine, 900); ok(); }; });
+    // The picture sits under the drawing for a moment before the drawing goes, so there's never a frame with neither.
+    const swap = () => { if (!cv) return; const c = cv, x = b, img = beat.querySelector('img'), off = () => requestAnimationFrame(() => requestAnimationFrame(() => { c.remove(); x.free(); })); (img.decode ? img.decode() : Promise.resolve()).then(off, off); };
+    const limit = setTimeout(() => finish(), 4500);
     if (document.hidden) { finish(); return over; } mine.addEventListener('pointerdown', () => finish()); if (calm) { setTimeout(() => finish(), 600); return over; }
     const plain = () => { if (!ended) { mine.classList.add('drawn', 'soft', 'named'); setTimeout(() => finish(), 800); } };      // no graphics chip to draw with: the logo fades in instead
-    getArt().then((a) => {
-      if (ended) return; const c = document.createElement('canvas'); c.width = c.height = Math.round(beat.offsetWidth * WIDE * Math.min(3, devicePixelRatio || 1)); b = brush(c, a); if (!b) return plain(); cv = c; beat.append(cv);
+    Promise.all([getArt(), ready()]).then(([a]) => {
+      if (ended) return; const c = document.createElement('canvas'); c.width = c.height = Math.round(beat.offsetWidth * WIDE * Math.min(3, devicePixelRatio || 1)); b = brush(c, a); if (!b) return plain(); cv = c; b.draw(-1, -1, new Float32Array(9)); beat.append(cv);
       let T = 0, last = 0; const pens = new Float32Array(9);
       const step = (now) => {
         raf = requestAnimationFrame(step); if (last) T += Math.min(.05, (now - last) / 1000); last = now; const hs = span(T, 0, .78), h = ease(hs), gs = span(T, .36, .98), g = ease(gs); pens.fill(0);
@@ -66,13 +71,15 @@ void main() {
   // The same logo travels to wherever it belongs on the page, so it is never on screen twice.
   const fly = (e, from, to, ms) => e.animate([{ transform: 'none' }, { transform: 'translate(' + (to.left + to.width / 2 - from.left - from.width / 2) + 'px,' + (to.top + to.height / 2 - from.top - from.height / 2) + 'px) scale(' + to.width / from.width + ')' }], { duration: ms, easing: 'cubic-bezier(.5,0,.1,1)', fill: 'forwards' }).finished.catch(() => {});
   async function land(target) {
-    const e = el; if (!e) return; const t = typeof target === 'function' ? target() : target, to = t && t.offsetParent !== null ? t.getBoundingClientRect() : null, mark = e.querySelector('.mark'), from = mark.getBoundingClientRect(); el = null; finish = null;
+    const e = el; if (!e) return; const t = typeof target === 'function' ? target() : target, to = t && t.offsetParent !== null ? t.getBoundingClientRect() : null, mark = e.querySelector('.mark'), from = mark.getBoundingClientRect(); el = null; finish = null; api.landing = true;
+    // Caught mid-beat, it settles instead of jumping.
+    const beat = e.querySelector('.beat'), was = getComputedStyle(beat).transform; if (!calm && was !== 'none' && beat.animate) beat.animate([{ transform: was }, { transform: 'none' }], { duration: 220, easing: 'ease-out' });
     // On the front page the name goes with it, down to the heading.
     const name = e.querySelector('.name'), head = to && document.querySelector('.join > h1.brandname'), range = document.createRange(); let hbox = null; if (head && !calm) { range.selectNodeContents(head); hbox = range.getBoundingClientRect(); } const nbox = name.getBoundingClientRect(); if (hbox) e.classList.add('carry');
     e.classList.add('off'); root.classList.add('landing'); root.classList.remove('opening');
     if (to && to.width && !calm && mark.animate) { if (hbox) fly(name, nbox, hbox, FLY); await Promise.race([fly(mark, from, to, FLY), new Promise((ok) => setTimeout(ok, 1200))]); } else { e.classList.add('gone'); await new Promise((ok) => setTimeout(ok, calm ? 60 : 300)); }
-    root.classList.remove('landing'); e.remove();
+    root.classList.remove('landing'); e.remove(); api.landing = false; if (api.after) api.after();
   }
-  window.Opening = { play, land, mem, greet, get on() { return !!el; }, get over() { return over; }, still(hello) { build(hello, true); wait(el, 700); }, drop() { if (el) el.remove(); el = null; root.classList.remove('opening', 'landing'); } };
+  const api = window.Opening = { play, land, mem, greet, landing: false, after: null, get on() { return !!el; }, get over() { return over; }, drop() { if (el) el.remove(); el = null; root.classList.remove('opening', 'landing'); } };
   getArt().catch(() => {});
 })();

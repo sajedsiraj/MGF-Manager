@@ -76,6 +76,7 @@
   let quick = false; const seen = Motion.kept();
   try { const k = await kept.get(); if (k && seen) { D = k.data; salesVer = k.ver; TEAM = seen[1]; quick = true; } else { const [f, t] = await Promise.all([call('fileGet', { path: 'sales', have: k ? k.ver : undefined }), call('state').catch(() => null)]); if (f.same && k) D = k.data; else { D = f.data; kept.set({ ver: f.ver, data: f.data }); } salesVer = f.ver; TEAM = t; if (t) Motion.keep(t.now - Date.now(), t); } } catch (e) {}
   if (!D || !D.abacus) { view.replaceChildren(h('div.empty', h('b', 'Couldn’t load the numbers'), 'Check your connection and try again.'), h('button.btn', { type: 'button', onclick: () => location.reload() }, 'Try again')); return; }
+  try { if (TEAM && TEAM.me) localStorage.setItem('mgf-side', TEAM.me.name); } catch (e) {}
   // Dishes renamed on the till on 29 Dec 2026: older weeks count under the new name.
   const RENAMED = { 'Tropicano Philly': 'Tropicana Philly', 'Tropicano Burger': 'Tropicana Burger', 'Tropicano Dog': 'Tropicana Dog', 'Honey Bee Fries': 'Honey Bae Fries', 'Hot Stuff Fries': 'Hot Shot Fries', 'Honey Bae Philly': 'Honey Garlic Philly', 'Hotshot Fries': 'Hot Shot Fries', 'Hotshot Philly': 'Hot Shot Philly', 'Hotshot Burger': 'Hot Shot Burger', 'Hotshot Dog': 'Hot Shot Dog', 'Bigsmoke Philly': 'Big Smoke Philly', 'Bigsmoke Burger': 'Big Smoke Burger', 'Bigsmoke Dog': 'Big Smoke Dog', 'Bigsmoke Burrito': 'Big Smoke Burrito' };
   const AB = D.abacus.days, NO = D.nextorder.days, ABW = Object.fromEntries(Object.entries(D.abacus.weeks).map(([w, rows]) => [w, rows.map(([n, ...x]) => [RENAMED[n] || n, ...x])])), through = D.through, firstDay = D.firstMonday;
@@ -1043,8 +1044,9 @@
   }
   // Redraw when shared data changes, but never while someone is typing or has a sheet open.
   const typing = () => { const a = document.activeElement; return a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
-  function changed() { if (!route) return; if (sheets.length || typing()) held = true; else render(); }
+  function changed() { if (!route) return; if (sheets.length || typing() || Opening.on || Opening.landing) held = true; else render(); }
   function flushRender() { if (held && !sheets.length && !typing()) render(); }
+  Opening.after = () => { if (held) setTimeout(flushRender, 60); };
   function statusChanged() { if (drawSettings) drawSettings(); }
   view.addEventListener('focusout', () => setTimeout(flushRender, 50));
   const onScroll = () => $('#bar').classList.toggle('on', scrollY > 46);
@@ -1066,6 +1068,8 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; if (today() !== loadedDay && !sheets.length) { location.reload(); return; } refresh(); loadTeam(); if (waitingCount()) syncAll(); if (!sheets.length) newer(); });
   setInterval(() => { if (document.visibilityState === 'visible') loadTeam(); }, 60e3);
   addEventListener('pageshow', (ev) => { if (ev.persisted) location.reload(); });
+  // While the logo plays, fetch the till, events and lists, so nothing changes on the page just after it appears. Drawing the page is heavy work, so that waits until the logo is done.
+  if (Opening.on) { const all = Promise.all([TILL, EVTS, MENU, BUYS].map((s) => Promise.resolve(s.sync()).catch(() => {}))); await Opening.over; await Promise.race([all, new Promise((ok) => setTimeout(ok, 700))]); }
   render();
   if (quick) { loadTeam(); call('fileGet', { path: 'sales', have: salesVer }).then(async (f) => { if (!f.same) { await kept.set({ ver: f.ver, data: f.data }); if (!sheets.length && !typing()) location.reload(); } }).catch(() => {}); }
-})().finally(() => { const q = (x) => document.querySelector(x); document.body.classList.remove('waiting'); return Opening.land(() => (innerWidth < 900 ? q('.title .avatar img') : q('#tabs .brand img'))); });
+})().finally(async () => { const q = (x) => document.querySelector(x); await Opening.over; document.body.classList.remove('waiting'); await Motion.frames(5); return Opening.land(() => (innerWidth < 900 ? q('.title .avatar img') : q('#tabs .brand img'))); });

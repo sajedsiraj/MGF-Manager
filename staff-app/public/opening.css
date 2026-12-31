@@ -10,8 +10,8 @@
 #splash.soft .beat img { transition: opacity .5s ease; }
 #splash.hit .beat { animation: beat .5s cubic-bezier(.35,0,.25,1); }
 #splash.wait .beat { animation: beat 1.5s cubic-bezier(.35,0,.25,1) infinite; }
-#splash .name { width: max-content; font: 700 28px/36px ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", sans-serif; letter-spacing: -.01em; margin: 18px 0 0; white-space: nowrap; overflow: hidden; overflow: clip; overflow-clip-margin: 2px; }
-#splash .name span { display: block; opacity: 0; transform: translateY(70%); }
+#splash .name { width: max-content; font: 700 28px/36px ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", sans-serif; letter-spacing: -.01em; margin: 18px 0 0; white-space: nowrap; }
+#splash .name span { display: block; opacity: 0; transform: translateY(10px); }
 #splash.named .name span { opacity: 1; transform: none; transition: opacity .45s ease, transform .6s cubic-bezier(.2,.8,.2,1); }
 #splash .hello { min-height: 24px; margin: 4px 0 0; color: #F5B02E; font: 600 17px/24px -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", sans-serif; opacity: 0; transition: opacity .35s ease; }
 #splash.named .hello.on { opacity: 1; transition-delay: .12s; }
@@ -24,15 +24,15 @@
 #splash.gone { opacity: 0; transition: opacity .28s ease; }
 @keyframes settle { from { transform: scale(.95); } }
 @keyframes beat { 0%, 60%, 100% { transform: none; } 22% { transform: scale(1.045); } 42% { transform: scale(.992); } }
-/* The page waits underneath, and its own logo stays hidden until the flying one arrives. */
+/* The page is drawn underneath, behind the black, before the logo sets off. Drawing it during the flight made the logo stop halfway. Its own logo stays hidden until the flying one arrives. */
 .opening body { overflow: hidden; }
-.opening #view > *, .opening #tabs { opacity: 0; }
-.landing .join > .logo, .landing .join > .brandname, .landing .title .avatar img, .landing #tabs .brand img { visibility: hidden; }
+.opening #view, .landing #view { will-change: transform, opacity; }
+/* Blurring what's behind the tab bar while it fades in makes Safari flicker, so the blur waits. */
+.opening #tabs, .landing #tabs { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.landing .join > .logo, .landing .join > .brandname, .opening .title .avatar img, .landing .title .avatar img, .opening #tabs .brand img, .landing #tabs .brand img { visibility: hidden; }
 .landing #tabs { animation: fade .35s ease .16s backwards; }
-.landing #view > *, .landing .join > :not(.logo) { animation: up .46s cubic-bezier(.2,.8,.2,1) .16s backwards; }
-.landing #view > .join { animation: none; }
-.landing .join > :not(.logo) { animation-delay: .34s; }      /* the name has passed by then */
-.landing #view > :nth-child(2) { animation-delay: .2s; } .landing #view > :nth-child(3) { animation-delay: .24s; } .landing #view > :nth-child(n+4) { animation-delay: .28s; }
+.landing #view:not(:has(> .join)) { animation: up .46s cubic-bezier(.2,.8,.2,1) .16s backwards; }
+.landing .join > :not(.logo) { animation: up .4s cubic-bezier(.2,.8,.2,1) .42s backwards; }      /* the name has passed by then */
 @keyframes up { from { opacity: 0; transform: translateY(14px); } }
 @keyframes fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { #splash .name span, #splash .hello { transform: none; transition: none; } }

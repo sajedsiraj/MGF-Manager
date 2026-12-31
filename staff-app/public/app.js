@@ -365,14 +365,13 @@ view.addEventListener('focusout', () => setTimeout(() => { if (held) render(); }
 const readJoin = () => { const m = /^#join=([A-Za-z0-9]{8})$/.exec(location.hash); if (m) { code = m[1].toUpperCase(); step = 'code'; } return !!m; };
 
 // ---------- The opening ----------
-// Staff stay here. Managers go through to their side, with the logo held still until it loads.
+// Staff stay here. Managers go through to their side, where the logo plays.
 const goesOnHash = () => !/^#(shifts|tasks|stock|team)$/.test(location.hash), goesOn = () => S.kind === 'manager' && goesOnHash(), take = (j) => { if (j.now) server.skew = j.now - Date.now(); S = j; Motion.keep(server.skew, j); };
 const home = () => $('.join > .logo') || (innerWidth < 900 ? $('.title .avatar img') : $('#tabs .brand img'));
-async function arrive() { if (goesOn()) { Opening.mem('hello', S.me.name); location.replace('/manage/'); return; } landing = false; render(true); landing = true; await Motion.frames(2); await Opening.land(home); landing = false; if (held) render(); }
-async function welcome() { sheets.slice().forEach(closeDialog); if (document.activeElement) document.activeElement.blur(); step = ''; scrollTo(0, 0); if (goesOn()) ahead(); landing = true; await Opening.play(S.me ? 'Welcome, ' + S.me.name : ''); await arrive(); }
+const cross = (hello) => { Opening.mem('hello', hello); location.replace('/manage/'); };
+async function arrive() { landing = false; render(true); landing = true; await Motion.frames(5); await Opening.land(home); landing = false; if (held) render(); }
+async function welcome() { sheets.slice().forEach(closeDialog); if (document.activeElement) document.activeElement.blur(); step = ''; scrollTo(0, 0); if (goesOn()) return cross('Welcome, ' + S.me.name); landing = true; await Opening.play(S.me ? 'Welcome, ' + S.me.name : ''); await arrive(); }
 async function enter() { take(await call('state')); await welcome(); }
-// Fetches the managers' side while the logo plays, so it's there when it's needed.
-const ahead = () => ['/manage/app.js', '/manage/style.css', '/manage/theme.js'].forEach((u) => fetch(u).catch(() => {}));
 addEventListener('hashchange', () => { if (readJoin()) { if (S && S.kind === 'none') render(true); return; } shown = ''; render(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !landing) refresh().catch(() => {}); });
 setInterval(() => { if (!document.hidden && !landing && !busy && S && (TABS[S.kind] || S.kind === 'shop')) refresh().catch(() => {}); }, 60000);
@@ -384,7 +383,7 @@ readJoin();
 async function start() {
   // Coming across from the managers' side: show what's already here, then check it.
   const k = Opening.on ? null : Motion.kept(); if (k && !goesOnHash()) { [server.skew, S] = k; landing = false; render(true); return refresh().catch(() => {}); }
-  landing = Opening.on; try { take(await call('state')); if (goesOn()) ahead(); Opening.greet(S.me ? 'Hi ' + S.me.name : S.kind === 'locked' ? 'Hi ' + S.name : ''); await Opening.over; await arrive(); }
+  landing = Opening.on; try { take(await call('state')); if (goesOn()) return cross('Hi ' + S.me.name); Opening.greet(S.me ? 'Hi ' + S.me.name : S.kind === 'locked' ? 'Hi ' + S.name : ''); await Opening.over; await arrive(); }
   catch (e) { await Opening.over; landing = false; view.replaceChildren(h('div.join', logo(), h('h1', 'No connection'), h('p', e.message), h('button.btn.fill', { type: 'button', onclick: () => { view.replaceChildren(); start(); } }, 'Try again'))); await Opening.land(home); }
 }
 start();
