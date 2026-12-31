@@ -287,6 +287,7 @@
     if (o.lead || o.dot) e.style.setProperty('--ins', o.ins || (o.dot ? '38px' : '74px'));
     return e;
   }
+  const holdRow = (what, go) => Motion.hold(row({ t: 'Hold to remove ' + what, plain: true, cls: 'action center del', go: () => {} }), go, () => ask('Remove this ' + what + '?', '', 'Remove'));
   const action = (text, go, ic, wide) => row({ t: text, go, plain: true, cls: 'action', lead: ic ? (wide ? h('span.cal.clearbg', icon(ic)) : icon(ic)) : null, ins: wide ? '74px' : '52px' });
   // A list that starts short and grows when asked.
   function longList(key, rows, n) {
@@ -429,7 +430,7 @@
   function ask(title, text, yes, no, safe) {
     return new Promise((done) => {
       let ans = false; const d = h('dialog.ask', { 'aria-label': title });
-      d.append(h('h2', title), text ? h('p', text) : null, h('button.btn', { cls: safe ? 'fill' : 'no', type: 'button', onclick: () => { ans = true; closeDialog(d); } }, yes), h('button.btn', { type: 'button', onclick: () => closeDialog(d) }, no || 'Cancel'));
+      d.append(h('h2', title), text ? h('p', text) : '', h('button.btn', { cls: safe ? 'fill' : 'no', type: 'button', onclick: () => { ans = true; closeDialog(d); } }, yes), h('button.btn', { type: 'button', onclick: () => closeDialog(d) }, no || 'Cancel'));
       d.addEventListener('cancel', (ev) => { ev.preventDefault(); closeDialog(d); }); d.addEventListener('click', (ev) => { if (ev.target === d) closeDialog(d); });
       d.after = () => done(ans); document.body.append(d); d.showModal(); sheets.push(d); d.tabIndex = -1; d.focus();
     });
@@ -791,7 +792,7 @@
   const offline = (ok) => { if (!ok) toast('No connection. It’ll send by itself later.'); };
   function openBuy(x) {
     const name = input({ placeholder: 'Garlic bread', value: x ? x.text : '', maxLength: 80, autocapitalize: 'words' }), qty = input({ placeholder: 'Optional', value: x ? x.qty || '' : '', maxLength: 60 }); let d;
-    d = sheet({ title: x ? 'To buy' : 'Add to the list', focus: x ? null : name, body: [list(field('Item', name), field('How much', qty)), x ? list(row({ t: 'Remove', plain: true, cls: 'action center del', go: () => { d.shut(); saved(BUYS.del('entries', x.id, 'Off the list: ' + x.text), 'Removed'); } })) : null], save: { text: x ? 'Save' : 'Add', go: () => {
+    d = sheet({ title: x ? 'To buy' : 'Add to the list', focus: x ? null : name, body: [list(field('Item', name), field('How much', qty)), x ? list(holdRow('item', () => { d.shut(); saved(BUYS.del('entries', x.id, 'Off the list: ' + x.text), 'Removed'); })) : null], save: { text: x ? 'Save' : 'Add', go: () => {
       const text = name.value.trim(); if (!text) return 'Write what to buy.'; const v = { text, qty: qty.value.trim() };
       if (x) saved(BUYS.set('entries', x.id, v, 'To buy: ' + text), 'Saved'); else saved(toBuy(Object.assign({ id: buyId(text) }, v)), 'Added');
     } } });
@@ -837,7 +838,7 @@
       const s = state.q.trim().toLowerCase(), l = all.filter((i) => !s || (i.name + ' ' + catLabel(i.cat) + ' ' + i.entries.map((e) => e.supplier || '').join(' ')).toLowerCase().includes(s)).sort(SORTS[state.itemsBy][1]);
       const one = (i) => row({ dot: catColor(i.cat), t: i.name, s: (state.itemsBy === 'group' ? '' : catLabel(i.cat) + ' · ') + (i.every ? 'every ' + (Math.round(i.every) <= 1 ? 'day' : Math.round(i.every) + ' days') : 'once').replace(/^[eo]/, (x) => (state.itemsBy === 'group' ? x.toUpperCase() : x)), v: money2(['total', 'group'].includes(state.itemsBy) ? i.total : i.avg), vs: ['total', 'group'].includes(state.itemsBy) ? i.n + (i.n === 1 ? ' time' : ' times') : fmtDay(i.last), go: () => openItemDetail(i.name) });
       const gs = new Map(); if (state.itemsBy === 'group') l.forEach((i) => { const g = groupOf(i); gs.set(g, (gs.get(g) || []).concat(i)); });
-      box.replaceChildren(l.length && gs.size ? h('div.cols', [...gs].sort(([a], [b]) => groupAt(a) - groupAt(b) || a.localeCompare(b)).map(([g, x]) => sec(g, list(x.map(one)), { right: h('span.s', money(sum(x, (i) => i.total))) }))) : l.length ? longList('items' + s, l.map(one), 25) : empty('No matches', 'Nothing called “' + state.q.trim() + '”.'));
+      box.replaceChildren(l.length && gs.size ? h('div.cols.sticky', [...gs].sort(([a], [b]) => groupAt(a) - groupAt(b) || a.localeCompare(b)).map(([g, x]) => sec(g, list(x.map(one)), { right: h('span.s', money(sum(x, (i) => i.total))) }))) : l.length ? longList('items' + s, l.map(one), 25) : empty('No matches', 'Nothing called “' + state.q.trim() + '”.'));
     };
     q.addEventListener('input', () => { state.q = q.value; draw(); }); draw();
     if (!SORTS[state.itemsBy]) state.itemsBy = 'group';
@@ -983,7 +984,7 @@
   }
   function openMenuItem(m) {
     const text = area('What to change', m.text); let d;
-    d = sheet({ title: 'Menu update', body: [list(text.el), list(row({ t: 'Remove', plain: true, cls: 'action center', go: () => { d.shut(); saved(MENU.del('entries', m.id, 'Remove menu to-do: ' + m.text), 'Removed'); } }))], save: { go: () => { if (!text.value) return 'Write what to change.'; saved(MENU.set('entries', m.id, { text: text.value }, 'Edit menu to-do: ' + text.value), 'Saved'); } } });
+    d = sheet({ title: 'Menu update', body: [list(text.el), list(holdRow('update', () => { d.shut(); saved(MENU.del('entries', m.id, 'Remove menu to-do: ' + m.text), 'Removed'); }))], save: { go: () => { if (!text.value) return 'Write what to change.'; saved(MENU.set('entries', m.id, { text: text.value }, 'Edit menu to-do: ' + text.value), 'Saved'); } } });
   }
   const ideaSub = (i) => { const e = eventOf(i); return [e ? 'For ' + e.title : '', i.notes].filter(Boolean).join(' · '); };
   let menuDraft = '';

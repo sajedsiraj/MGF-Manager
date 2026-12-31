@@ -72,6 +72,7 @@ function row(o) {
   if (o.lead || o.dot) e.style.setProperty('--ins', o.ins || (o.dot ? '38px' : '74px'));
   return e;
 }
+const holdRow = (what, go) => Motion.hold(row({ t: 'Hold to remove ' + what, plain: true, cls: 'action del', go: () => {} }), go, () => ask('Remove this ' + what + '?', '', 'Remove'));
 const action = (text, go, ic, wide) => row({ t: text, go, plain: true, cls: 'action', lead: ic ? (wide ? h('span.cal.clearbg', icon(ic)) : icon(ic)) : null, ins: wide ? '74px' : '52px' });
 const empty = (title, text) => h('div.list', h('div.empty', title ? h('b', title) : null, text));
 const stat = (label, val, sub, c) => h('div', h('div.lbl', c ? dot(c) : null, label), h('div.val', val), sub ? h('div.sub', sub) : null);
@@ -127,7 +128,7 @@ function sheet(o) {
 function ask(title, text, yes, no, safe) {
   return new Promise((done) => {
     let ans = false; const d = h('dialog.ask', { 'aria-label': title });
-    d.append(h('h2', title), text ? h('p', text) : null, h('button.btn', { cls: safe ? 'fill' : 'no', type: 'button', onclick: () => { ans = true; closeDialog(d); } }, yes), h('button.btn', { type: 'button', onclick: () => closeDialog(d) }, no || 'Cancel'));
+    d.append(h('h2', title), text ? h('p', text) : '', h('button.btn', { cls: safe ? 'fill' : 'no', type: 'button', onclick: () => { ans = true; closeDialog(d); } }, yes), h('button.btn', { type: 'button', onclick: () => closeDialog(d) }, no || 'Cancel'));
     d.addEventListener('cancel', (ev) => { ev.preventDefault(); closeDialog(d); }); d.addEventListener('click', (ev) => { if (ev.target === d) closeDialog(d); });
     d.after = () => done(ans); document.body.append(d); d.showModal(); sheets.push(d); d.tabIndex = -1; d.focus();
   });
@@ -154,4 +155,4 @@ function bigAmount(value) {
   return { el: h('label.amt', h('span', '$'), h('div', ghost, inp)), input: inp, get value() { return parseMoney(inp.value); }, set(v) { inp.value = v ? v.toFixed(2) : ''; fit(); } };
 }
 
-export { $, bigAmount, parseMoney, DMY, ICONS, WD, WDM, action, addDays, area, ask, bg, clock, closeDialog, count, daysBetween, dot, empty, field, fig, fmtDay, h, hooks, icon, input, iso, list, ls, money, money2, newId, nowMs, pct, perth, pick, plural, relDay, row, sec, seg, server, sheet, sheets, stat, stats, sum, toDate, toast, today, two, wdIndex, weekOf, when };
+export { $, bigAmount, parseMoney, DMY, ICONS, WD, WDM, action, addDays, area, ask, bg, clock, closeDialog, count, daysBetween, dot, empty, field, fig, fmtDay, h, holdRow, hooks, icon, input, iso, list, ls, money, money2, newId, nowMs, pct, perth, pick, plural, relDay, row, sec, seg, server, sheet, sheets, stat, stats, sum, toDate, toast, today, two, wdIndex, weekOf, when };
