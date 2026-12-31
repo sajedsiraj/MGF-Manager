@@ -528,14 +528,15 @@
   }
   const workday = () => new Date(Date.now() + 4 * 36e5).toISOString().slice(0, 10);      // Perth time, and the work day runs until 4am
   function teamSec() {
-    if (!TEAM) return null; const on = TEAM.open, shifts = TEAM.shifts.filter((s) => s.date === workday()), low = TEAM.stock.filter((x) => x.state === 'low' || x.state === 'out'), t = (id) => h('span.cal', { style: 'height:46px' }, icon(id));
+    if (!TEAM) return null; const on = TEAM.open, shifts = TEAM.shifts.filter((s) => s.date === workday()), low = TEAM.stock.filter((x) => x.state === 'low' || x.state === 'out'), t = (id) => h('span.cal', { style: 'height:46px' }, icon(id)), due = TEAM.team.filter((p) => p.role === 'staff' && !((TEAM.paid || {})[p.id] && TEAM.paid[p.id].upto >= addDays(weekOf(today()), -1)));
     return sec('Team', list(
       row({ lead: t('people'), t: on.length ? plural(on.length, 'person', 'people') + ' working now' : 'Nobody is clocked in', s: on.length ? on.map((o) => teamName(o.person_id) + (o.brk_at ? ' (on a break)' : '')).join(', ') : null, v: TEAM.fix.length ? count(TEAM.fix.length) + ' to fix' : null, soft: true, href: '/#team' }),
       row({ lead: t('cal'), t: 'Shifts', s: shifts.length ? 'Today: ' + [...new Set(shifts.map((s) => teamName(s.person_id)))].join(', ') : 'None today', clip: true, href: '/#shifts' }),
       row({ lead: t('check'), t: 'Tasks', href: '/#tasks' }),
+      row({ lead: t('till'), t: 'Pay', v: due.length ? count(due.length) + ' to pay' : null, soft: true, href: '/#pay' }),
       row({ lead: t('costs'), t: 'Stock', s: low.length ? low.map((x) => x.name).join(', ') : null, clip: true, v: low.length ? count(low.length) + ' low' : null, soft: true, href: '/#stock' })));
   }
-  const loadTeam = () => call('state').then((j) => { const was = JSON.stringify([TEAM && TEAM.fixes, TEAM && TEAM.away, TEAM && TEAM.requests, TEAM && TEAM.open, TEAM && TEAM.stock, TEAM && TEAM.shifts, TEAM && TEAM.fix]); TEAM = j; Motion.keep(j.now - Date.now(), j); if (route === 'today' && was !== JSON.stringify([j.fixes, j.away, j.requests, j.open, j.stock, j.shifts, j.fix])) changed(); }).catch(() => {});
+  const loadTeam = () => call('state').then((j) => { const was = JSON.stringify([TEAM && TEAM.fixes, TEAM && TEAM.away, TEAM && TEAM.requests, TEAM && TEAM.open, TEAM && TEAM.stock, TEAM && TEAM.shifts, TEAM && TEAM.fix, TEAM && TEAM.paid, TEAM && TEAM.team]); TEAM = j; Motion.keep(j.now - Date.now(), j); if (route === 'today' && was !== JSON.stringify([j.fixes, j.away, j.requests, j.open, j.stock, j.shifts, j.fix, j.paid, j.team])) changed(); }).catch(() => {});
 
   function viewToday() {
     const t = today(), c = lastCount(), since = tillSince(c), put = tillSince(c, 'ins'), R = rosterAt(weekOf(t)), i = wdIndex(t);

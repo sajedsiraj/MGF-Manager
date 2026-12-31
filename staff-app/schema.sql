@@ -34,3 +34,6 @@ CREATE TABLE IF NOT EXISTS approvals (person_id TEXT NOT NULL, week TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS push (hash TEXT PRIMARY KEY, person_id TEXT NOT NULL, endpoint TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS nudges (hash TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, url TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sent (k TEXT PRIMARY KEY, at INTEGER NOT NULL);
+-- What people have been paid, and up to which day. Only managers ever get this.
+CREATE TABLE IF NOT EXISTS pays (id TEXT PRIMARY KEY, person_id TEXT NOT NULL, amount REAL NOT NULL, upto TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, by_id TEXT NOT NULL, removed INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS pays_person ON pays (person_id, upto);

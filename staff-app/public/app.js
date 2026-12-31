@@ -260,9 +260,31 @@ async function share(H, w) {
   if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch (e) {} return; } const u = URL.createObjectURL(f), l = h('a', { href: u, download: f.name }); document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
 }
 
+// ---------- Pay ----------
+// Someone is paid up when they've been paid to the end of last week.
+const lastSun = () => addDays(weekOf(today()), -1), paidUp = (id) => !!S.paid[id] && S.paid[id].upto >= lastSun(), until = (d) => 'Paid until ' + fmtDay(d, d.slice(0, 4) === today().slice(0, 4) ? WDM : Object.assign({}, WDM, { year: 'numeric' }));
+function teamPay() {
+  const line = (p, plain) => { const x = S.paid[p.id]; return row({ dot: plain ? null : paidUp(p.id) ? '--up' : '--down', t: p.name, s: x ? until(x.upto) : 'Nothing recorded yet', v: x ? money2(x.amount) : null, soft: true, go: () => openPay(p) }); };
+  const staff = S.team.filter((p) => p.role === 'staff'), due = staff.filter((p) => !paidUp(p.id)), ok = staff.filter((p) => paidUp(p.id)), left = Object.keys(S.gone).filter((id) => S.paid[id] && nowMs() - S.paid[id].at < 60 * 864e5).map((id) => ({ id, name: S.gone[id] }));
+  return [staff.length ? null : empty('No staff here yet', 'Add someone below, then tap their name to put in their pay.'),
+    due.length ? sec('To pay', list(due.map((p) => line(p))), { foot: 'Not paid up to ' + fmtDay(lastSun(), WDM) + ' yet.' }) : null, ok.length ? sec('Paid', list(ok.map((p) => line(p)))) : null, list(action('Add someone', () => openPerson({ role: 'staff' }), 'plus')),
+    sec('Managers', list(S.team.filter((p) => p.role === 'manager').map((p) => line(p, true)))), left.length ? sec('Left the team', list(left.map((p) => line(p, true)))) : null, h('p.note', 'Only managers can see this.')];
+}
+function openPay(p) {
+  const amt = bigAmount(''), last = S.paid[p.id], date = when('Paid until', 'date', paidUp(p.id) ? today() : lastSun()), note = input({ placeholder: 'Optional', maxLength: 200 }), past = h('div'); let old = [];
+  const d = sheet({ title: p.name, focus: amt.input, body: [amt.el, h('div.list', date.el, field('Note', note)), last ? null : h('p.note', 'Nothing recorded yet.'), past],
+    save: { go: async () => {
+      const amount = amt.value; if (!amount) return 'Put in how much they were paid.'; if (!date.value) return 'Pick the date they’re paid until.';
+      if (old.some((x) => x.upto === date.value) && !await ask('Add another payment?', p.name + ' is already down as paid until ' + fmtDay(date.value, WDM) + '.', 'Add it', 'Go back', true)) return 'Not saved. Change the date if it’s for different days.';
+      return save('savePay', { person: p.id, amount, upto: date.value, note: note.value }, 'Saved')();
+    } } });
+  call('pays', { person: p.id }).then((r) => { old = r.list; if (old.length) past.append(sec('Payments', list(old.map((x) => row({ t: until(x.upto), s: ['Added ' + relDay(dayAt(x.at)).toLowerCase() + ' by ' + nameOf(x.by_id), x.note].filter(Boolean).join(', '), v: money2(x.amount), go: () => { d.shut(); openPaid(p, x); } }))))); }).catch(() => {});
+}
+function openPaid(p, x) { const d = sheet({ title: p.name, body: [list(row({ t: 'Amount', v: money2(x.amount), strong: true }), row({ t: 'Paid until', v: fmtDay(x.upto, Object.assign({ weekday: 'short' }, DMY)) }), row({ t: 'Added', v: relDay(dayAt(x.at)) + ' by ' + nameOf(x.by_id) }), x.note ? row({ t: 'Note', s: x.note }) : null), h('p.note', 'If it’s wrong, remove it and add it again.'), list(holdRow('payment', () => d.shut(quick('dropPay', { id: x.id }, 'Removed'))))] }); }
+
 // ---------- Team ----------
 function viewTeam() {
-  return [title('Team'), seg([['now', 'Now'], ['hours', 'Hours'], ['people', 'People']], at.team, (v) => { at.team = v; render(); }, 'Show')].concat(at.team === 'now' ? teamNow() : at.team === 'hours' ? teamHours() : [
+  return [title('Team'), seg([['now', 'Now'], ['hours', 'Hours'], ['pay', 'Pay'], ['people', 'People']], at.team, (v) => { at.team = v; render(); }, 'Show')].concat(at.team === 'now' ? teamNow() : at.team === 'hours' ? teamHours() : at.team === 'pay' ? teamPay() : [
     ...[['Staff', 'staff'], ['Managers', 'manager']].map(([n, r]) => { const l = S.team.filter((p) => p.role === r); return sec(n, list(l.length ? l.map((p) => row({ t: p.name, s: p.phones ? 'Signed in on ' + plural(p.phones, 'phone') : p.ready ? 'Signed out' : 'Hasn’t signed in yet', v: r === 'staff' ? (p.rate == null ? 'No pay rate' : money2(p.rate) + '/h') : null, soft: true, go: () => openPerson(p) })) : h('div.empty', 'Nobody here yet.'), action(r === 'staff' ? 'Add someone' : 'Add a manager', () => openPerson({ role: r }), 'plus'))); }),
     sec('Shop phone or tablet', list(S.devices.map((x) => row({ t: x.label || 'Device', s: 'Last used ' + relDay(dayAt(x.seen)).toLowerCase(), v: 'Remove', soft: true, go: async () => { if (await ask('Remove this device?', 'Nobody will be able to clock in on it.', 'Remove')) quick('signOut', { session: x.id }, 'Removed'); } })), action('Set up a device', async () => { quick('invite', { shop: true }, (r) => showCode(r.code, null)); }, 'plus')), { foot: 'It stays at the shop. People tap their name and enter their PIN to clock in.' }),
     sec('Clocking in on phones', list(row({ t: 'Shop location', s: S.shopSet ? 'Set. Clock-ins more than 150 m away are marked.' : 'Not set, so phones aren’t checked yet.', v: S.shopSet ? 'Change' : 'Set', soft: true, go: setShop })), { foot: 'Do this while you’re standing in the shop. Only the distance is kept, never where someone was.' })]);
@@ -362,6 +384,8 @@ hooks.closed = () => { if (held && !typing()) render(); };
 // Never redraw between a finger going down and its tap landing, or the tap would be lost.
 let lifted; addEventListener('pointerdown', () => { clearTimeout(lifted); pressing = true; }, true); ['pointerup', 'pointercancel'].forEach((e) => addEventListener(e, () => { clearTimeout(lifted); lifted = setTimeout(() => { pressing = false; if (held) render(); }, 80); }, true));
 view.addEventListener('focusout', () => setTimeout(() => { if (held) render(); }, 60));
+// A link straight to Pay, from the managers' first page.
+const readPay = () => { if (location.hash === '#pay') { at.team = 'pay'; history.replaceState(null, '', '#team'); } };
 const readJoin = () => { const m = /^#join=([A-Za-z0-9]{8})$/.exec(location.hash); if (m) { code = m[1].toUpperCase(); step = 'code'; } return !!m; };
 
 // ---------- The opening ----------
@@ -372,14 +396,14 @@ const cross = (hello) => { Opening.mem('hello', hello); location.replace('/manag
 async function arrive() { landing = false; render(true); landing = true; await Motion.frames(5); await Opening.land(home); landing = false; if (held) render(); }
 async function welcome() { sheets.slice().forEach(closeDialog); if (document.activeElement) document.activeElement.blur(); step = ''; scrollTo(0, 0); if (goesOn()) return cross('Welcome, ' + S.me.name); landing = true; await Opening.play(S.me ? 'Welcome, ' + S.me.name : ''); await arrive(); }
 async function enter() { take(await call('state')); await welcome(); }
-addEventListener('hashchange', () => { if (readJoin()) { if (S && S.kind === 'none') render(true); return; } shown = ''; render(true); });
+addEventListener('hashchange', () => { readPay(); if (readJoin()) { if (S && S.kind === 'none') render(true); return; } shown = ''; render(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !landing) refresh().catch(() => {}); });
 setInterval(() => { if (!document.hidden && !landing && !busy && S && (TABS[S.kind] || S.kind === 'shop')) refresh().catch(() => {}); }, 60000);
 setInterval(() => { if (!document.hidden && !landing && S && S.kind === 'waiting') refresh().catch(() => {}); }, 4000);
 // Keeps the times moving. Staff only need their clock redrawn.
 setInterval(() => { if (!S || document.hidden) return; if (S.kind === 'staff') { const c = $('#clock'); if (c && !busy && !pressing && !landing && !sheets.length) c.replaceWith(clockCard()); } else if (S.kind === 'shop' || (S.kind === 'manager' && route() === 'team')) render(); }, 15000);
 addEventListener('pageshow', (ev) => { if (ev.persisted) location.reload(); });
-readJoin();
+readJoin(); readPay();
 async function start() {
   // Coming across from the managers' side: show what's already here, then check it.
   const k = Opening.on ? null : Motion.kept(); if (k && !goesOnHash()) { [server.skew, S] = k; landing = false; render(true); return refresh().catch(() => {}); }

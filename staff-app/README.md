@@ -19,7 +19,7 @@ Checklists (opening, prep, if low, closing) hold daily jobs under headings, and 
 - `public/motion.js` and `motion.css`: how things move, shared by both sides. `public/groups.js`: the stock groups and their order.
 - `schema.sql`: the database tables.
 - `../tools/private.py`: puts numbers and lists into the private store.
-- `npm test` checks the server's rules. `node test/ui.cjs`, `node test/asks.cjs`, `node test/lists.cjs`, `node test/feel.cjs` and `node test/clock.cjs` walk through the app against `wrangler dev`.
+- `npm test` checks the server's rules. `node test/ui.cjs`, `node test/asks.cjs`, `node test/lists.cjs`, `node test/feel.cjs`, `node test/pay.cjs` and `node test/clock.cjs` walk through the app against `wrangler dev`.
 - `wrangler deploy` puts a new version live. The `PIN_KEY` secret is stored on Cloudflare. If it is lost, everyone has to pick a new PIN. `PUSH_KEY` is the reminders key. If it is lost, people have to turn reminders on again.
 
 Names, hours, pay, PINs and business figures live only in the database. Don't put them in these files.
