@@ -536,7 +536,7 @@
       row({ lead: t('till'), t: 'Pay', v: due.length ? count(due.length) + ' to pay' : null, soft: true, href: '/#pay' }),
       row({ lead: t('costs'), t: 'Stock', s: low.length ? low.map((x) => x.name).join(', ') : null, clip: true, v: low.length ? count(low.length) + ' low' : null, soft: true, href: '/#stock' })));
   }
-  const loadTeam = () => call('state').then((j) => { const was = JSON.stringify([TEAM && TEAM.fixes, TEAM && TEAM.away, TEAM && TEAM.requests, TEAM && TEAM.open, TEAM && TEAM.stock, TEAM && TEAM.shifts, TEAM && TEAM.fix, TEAM && TEAM.paid, TEAM && TEAM.team]); TEAM = j; Motion.keep(j.now - Date.now(), j); if (route === 'today' && was !== JSON.stringify([j.fixes, j.away, j.requests, j.open, j.stock, j.shifts, j.fix, j.paid, j.team])) changed(); }).catch(() => {});
+  const loadTeam = () => call('state').then((j) => { const was = JSON.stringify([TEAM && TEAM.fixes, TEAM && TEAM.away, TEAM && TEAM.requests, TEAM && TEAM.open, TEAM && TEAM.stock, TEAM && TEAM.shifts, TEAM && TEAM.fix, TEAM && TEAM.paid, TEAM && TEAM.team]); TEAM = j; Motion.keep(j.now - Date.now(), j); if ((route === 'today' || route === 'items') && was !== JSON.stringify([j.fixes, j.away, j.requests, j.open, j.stock, j.shifts, j.fix, j.paid, j.team])) changed(); }).catch(() => {});
 
   function viewToday() {
     const t = today(), c = lastCount(), since = tillSince(c), put = tillSince(c, 'ins'), R = rosterAt(weekOf(t)), i = wdIndex(t);
@@ -848,6 +848,7 @@
       list(action('Add an item', () => openItem(), 'plus')), h('label.search', icon('search'), q),
       sec('Everything you buy', box, { right: pick(Object.entries(SORTS).map(([k, v]) => [k, v[0]]), state.itemsBy, (v) => { state.itemsBy = v; save(); render(); }, 'Sort by', null, 'tinted'), foot: 'How often and how much are averages. They get closer to the truth the more you add.' }));
     out[2].firstChild.style.cssText += ';border-top:0;padding-top:0';
+    if (TEAM && TEAM.stock.length) { const k = (s) => TEAM.stock.filter((x) => x.state === s).length, o = k('out'), l = k('low'); out.push(sec('Low and out of stock', list(row({ t: 'Out', v: count(o) }), row({ t: 'Low', v: count(l) }), action('Copy low and out for WhatsApp', () => sendLow(TEAM.stock, fmtDay(today(), WDM), { h, sheet, list, toast }), 'out')), { foot: 'From what’s marked on the Stock tab.' })); }
     return out;
   }
   function openItemDetail(name) {
